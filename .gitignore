@@ -1,0 +1,6 @@
+.venv/
+paysim/*.csv
+models/
+.ipynb_checkpoints/
+__pycache__/
+*.pyc
