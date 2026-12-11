@@ -39,6 +39,28 @@ def add_graph_features(df):
 GRAPH_FEATURE_COLUMNS = ["senderDegree", "receiverDegree", "repeatLinkCount"]
 
 
+def fit_transform_graph_features(train_df, test_df):
+    """Fit degree/repeat-link stats on the training graph only, then apply
+    them to both splits. Accounts only seen at test time get the "unseen"
+    default (degree 0, repeat count 1) so no test-set structure leaks into
+    the training features.
+    """
+    G = build_transaction_graph(train_df)
+    out_degree = pd.Series(dict(G.out_degree()))
+    in_degree = pd.Series(dict(G.in_degree()))
+    pair_counts = train_df.groupby(["nameOrig", "nameDest"]).size().rename("repeatLinkCount")
+
+    def transform(df):
+        df = df.copy()
+        df["senderDegree"] = df["nameOrig"].map(out_degree).fillna(0).astype("int32")
+        df["receiverDegree"] = df["nameDest"].map(in_degree).fillna(0).astype("int32")
+        df = df.merge(pair_counts, on=["nameOrig", "nameDest"], how="left")
+        df["repeatLinkCount"] = df["repeatLinkCount"].fillna(1).astype("int32")
+        return df
+
+    return transform(train_df), transform(test_df)
+
+
 if __name__ == "__main__":
     from src.data import clean_data, load_stratified_sample
 
