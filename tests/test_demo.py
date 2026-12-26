@@ -115,6 +115,24 @@ def test_visitor_address_cannot_be_faked_from_the_left(monkeypatch):
     assert demo.visitor(scope()) == "10.0.0.9"
 
 
+@pytest.mark.parametrize("path", ["/predict%0A", "/upload%0A", "/predict/", "//predict", "/predict%00", "/history"])
+def test_demo_has_no_way_around_the_limits(demo_mode, client, txn, path):
+    big = client.post(path, json={**txn, "note": "x" * 100_000}, follow_redirects=False)
+    small = client.post(path, json=txn, follow_redirects=False)
+    assert (big.status_code, small.status_code) == (404, 404)
+
+
+@pytest.mark.parametrize("addresses, visitors", [
+    ([f"2001:db8:1:2::{i:x}" for i in range(1, 50)], 1),  # one customer's /64
+    (["2001:db8:1:2::1", "2001:db8:1:3::1"], 2),
+    (["::ffff:203.0.113.5", "203.0.113.5"], 1),
+    (["203.0.113.5", "203.0.113.6"], 2),
+    (["nonsense", "other nonsense"], 1),
+])
+def test_one_person_cannot_count_as_many(addresses, visitors):
+    assert len({demo.visitor(scope(client=(a, 1))) for a in addresses}) == visitors
+
+
 # ---- the public entry point, in its own process as it would be deployed ----
 
 PUBLIC = """
@@ -132,6 +150,8 @@ assert client.get("/api/history").status_code == 403
 assert client.delete("/api/history").status_code == 403
 for path in ("/", "/api/health"):
     assert TestClient(app, base_url="http://other.example").get(path).status_code == 400, path
+for path in ("/api//predict%0A", "/api//upload%0A", "/api/predict%0A"):
+    assert client.post(path, json=txn).status_code == 404, path
 for path in ("/history", "/predict", "/api/openapi.json/../../README.md", "/../README.md"):
     assert client.get(path).status_code == 404, path
 print("public ok")

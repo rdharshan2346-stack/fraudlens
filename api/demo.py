@@ -5,6 +5,7 @@ visitor. In demo mode the server saves nothing (the web app keeps each visitor's
 history in their own browser), uploads are smaller and requests are rate limited.
 The limits are held in memory, so they apply to one server process.
 """
+import ipaddress
 import math
 import os
 import threading
@@ -32,6 +33,19 @@ def allowed_hosts() -> list[str]:
     return ["127.0.0.1", "localhost"] + [h.strip() for h in extra.split(",") if h.strip()]
 
 
+def _one_visitor(address: str) -> str:
+    """An IPv6 user is normally given a whole /64 and can change address at will."""
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return "unknown"  # one shared allowance, so made-up text buys nothing
+    if ip.version == 6:
+        if ip.ipv4_mapped:
+            return str(ip.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{ip}/64", strict=False))
+    return str(ip)
+
+
 def visitor(scope) -> str:
     """The caller's address. Behind a host's proxies every caller has the proxy's
     address, so set FRAUD_PROXY_HOPS to the number of proxies that add to
@@ -44,9 +58,9 @@ def visitor(scope) -> str:
             for entry in value.decode("latin-1").split(",")
         ]
         if len(forwarded) >= hops:
-            return forwarded[-hops]
+            return _one_visitor(forwarded[-hops])
     client = scope.get("client")
-    return client[0] if client else "unknown"
+    return _one_visitor(client[0]) if client else "unknown"
 
 
 class RateLimiter:
@@ -98,8 +112,10 @@ class DemoGuard:
 
     def _refusal(self, scope):
         path = scope["path"].removeprefix(scope.get("root_path", ""))  # "/api" when mounted
+        # Refuse every other POST instead of passing it on: the router also accepts
+        # near misses such as "/predict" followed by a newline, which would skip the limits.
         if path not in RATE_LIMITS:
-            return None
+            return JSONResponse({"detail": "Not Found"}, 404)
         length = dict(scope["headers"]).get(b"content-length", b"")
         if not length.isdigit():
             return JSONResponse({"detail": "Send the request with a Content-Length."}, 411)
