@@ -23,8 +23,8 @@ function Counts({ counts }) {
   return (
     <dl className="grid grid-cols-3 gap-3">
       {['high', 'medium', 'low'].map((label) => (
-        <div key={label} className="flex flex-col-reverse items-center rounded-xl border border-ash-700 bg-ash-900 p-4">
-          <dt className="text-[11px] font-bold tracking-widest text-ash-400 uppercase">{label} risk</dt>
+        <div key={label} className="flex flex-col-reverse items-center rounded-xl border border-ash-700 bg-ash-900 px-1 py-3 sm:p-4">
+          <dt className="text-[10px] font-bold whitespace-nowrap text-ash-400 uppercase sm:text-[11px] sm:tracking-widest">{label} risk</dt>
           <dd
             className={`font-serif text-4xl lining-nums tabular-nums ${
               label === 'high' && counts.high > 0 ? 'text-risk' : label === 'medium' ? 'text-gold-light' : 'text-ash-100'
@@ -120,7 +120,7 @@ export default function UploadScreen() {
           </div>
           {file && <p className="mt-3 text-sm break-all text-ash-400">Selected: {file.name}</p>}
           <p className="mt-3 text-xs leading-relaxed text-ash-400">
-            The first line must name these columns: <code className="break-all">{Object.keys(SAMPLE_FRAUD).join(', ')}</code>.
+            The first line must name these columns: <code className="break-words">{Object.keys(SAMPLE_FRAUD).join(', ')}</code>.
             Extra columns such as isFraud are ignored.
           </p>
         </section>
