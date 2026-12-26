@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 
 const ARC = 'M 20 115 A 90 90 0 0 1 200 115'
 
@@ -30,33 +30,35 @@ function useTween(target, duration = 900) {
   return value
 }
 
-export default function Gauge({ score, label, loading }) {
+export default function Gauge({ score, label, loading, ticks = [30, 70], name }) {
   const value = useTween(score)
+  // two gauges are on screen at once, so each needs its own gradient
+  const gold = useId()
   const high = label === 'high'
   const hasScore = score !== null && !loading
 
   return (
     <svg
       viewBox="0 0 220 158"
-      className="mx-auto w-full max-w-sm"
+      className="mx-auto w-full max-w-xs"
       role="img"
-      aria-label={loading ? 'Checking the transaction' : hasScore ? `Risk score ${score} out of 100, ${label} risk` : 'No risk score yet'}
+      aria-label={`${name ? `${name}: ` : ''}${loading ? 'Checking the transaction' : hasScore ? `Risk score ${score} out of 100, ${label} risk` : 'No risk score yet'}`}
     >
       <defs>
-        <linearGradient id="gold" x1="0" x2="1">
+        <linearGradient id={gold} x1="0" x2="1">
           <stop offset="0" stopColor="#8a6d17" />
           <stop offset="1" stopColor="#f0d77f" />
         </linearGradient>
       </defs>
       <path d={ARC} fill="none" stroke="#2c2c30" strokeWidth="12" strokeLinecap="round" />
       {loading && (
-        <path d={ARC} fill="none" stroke="url(#gold)" strokeWidth="12" strokeLinecap="round" pathLength="100" strokeDasharray="25 100" className="sweep" />
+        <path d={ARC} fill="none" stroke={`url(#${gold})`} strokeWidth="12" strokeLinecap="round" pathLength="100" strokeDasharray="25 100" className="sweep" />
       )}
       {!loading && value > 0.5 && (
-        <path d={ARC} fill="none" stroke={high ? 'var(--color-risk)' : 'url(#gold)'} strokeWidth="12" strokeLinecap="round" pathLength="100" strokeDasharray={`${value} 100`} />
+        <path d={ARC} fill="none" stroke={high ? 'var(--color-risk)' : `url(#${gold})`} strokeWidth="12" strokeLinecap="round" pathLength="100" strokeDasharray={`${value} 100`} />
       )}
-      {/* tick marks at the low / medium / high boundaries (30 and 70) */}
-      {[30, 70].map((at) => (
+      {/* tick marks at the label boundaries */}
+      {ticks.map((at) => (
         <line key={at} x1="12" y1="115" x2="28" y2="115" stroke="#0a0a0b" strokeWidth="2" transform={`rotate(${at * 1.8} 110 115)`} />
       ))}
       {hasScore && (

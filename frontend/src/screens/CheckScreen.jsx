@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { getHealth, predict } from '../api.js'
 import Gauge from '../components/Gauge.jsx'
-import { ErrorState, PageTitle, Reasons, RiskLabel, useData } from '../components/ui.jsx'
+import {
+  ErrorState,
+  ModelTag,
+  PageTitle,
+  Reasons,
+  RiskLabel,
+  useData,
+  WITH_BALANCES,
+  WITHOUT_BALANCES,
+} from '../components/ui.jsx'
 import { MODEL_NAMES, riskScore, typeLabel } from '../format.js'
 import { SAMPLE_FRAUD, SAMPLE_NORMAL, TRANSACTION_TYPES } from '../samples.js'
 import { toForm, validate } from '../validation.js'
@@ -25,6 +34,36 @@ function Waiting() {
     <p className="mt-2 text-center text-sm text-ash-400">
       {slow ? 'The API is taking longer than usual. Still waiting…' : 'Checking the transaction…'}
     </p>
+  )
+}
+
+// One model's answer: gauge, label and reasons, or why there is none.
+function ModelCard({ tag, status, score, txn, ticks, error, children }) {
+  const done = status === 'done' && score
+  return (
+    <section className="panel" aria-label={tag}>
+      <div className="text-center">
+        <ModelTag>{tag}</ModelTag>
+      </div>
+      <Gauge
+        name={tag}
+        ticks={ticks}
+        score={done ? riskScore(score.value) : null}
+        label={done ? score.label : undefined}
+        loading={status === 'loading'}
+      />
+      {status === 'done' && !score && <p className="mt-2 text-center text-sm text-ash-400">{error}</p>}
+      {done && (
+        <>
+          <div className="mt-1 text-center">
+            <RiskLabel label={score.label} />
+          </div>
+          <h2 className="mt-5 mb-3 border-b border-ash-700 pb-1 text-xl text-gold-light">Top three reasons</h2>
+          <Reasons result={score} txn={txn} />
+        </>
+      )}
+      {children}
+    </section>
   )
 }
 
@@ -83,12 +122,13 @@ export default function CheckScreen() {
   }
 
   const { status, result, txn } = check
+  const balanceFree = status === 'done' ? result.no_balances : null
   const invalid = Object.keys(errors).length
 
   return (
     <>
       <PageTitle eyebrow="Screening" title="Check a transaction">
-        Enter one payment to get a risk score and the three things that drove it.
+        Enter one payment to get two risk scores, one from a model that uses balances and one from a model that never sees them.
       </PageTitle>
 
       {/* not while the result panel is already showing a failure, to avoid saying it twice */}
@@ -171,43 +211,59 @@ export default function CheckScreen() {
           </button>
         </form>
 
-        <section ref={resultRef} aria-live="polite" className="panel scroll-mt-20 lg:sticky lg:top-24">
-          <Gauge score={status === 'done' ? riskScore(result.fraud_probability) : null} label={result?.risk_label} loading={status === 'loading'} />
-
-          {status === 'idle' && <p className="mt-2 text-center text-sm text-ash-400">Load a sample or fill in the form to see a score.</p>}
+        <div ref={resultRef} aria-live="polite" className="scroll-mt-20 space-y-4">
+          {status === 'idle' && <p className="text-center text-sm text-ash-400">Load a sample or fill in the form to see both scores.</p>}
           {status === 'loading' && <Waiting />}
-          {status === 'error' && (
-            <div className="mt-4">
-              <ErrorState message={check.message} onRetry={() => send(txn)} />
-            </div>
-          )}
-          {status === 'done' && (
-            <>
-              <div className="mt-1 text-center">
-                <RiskLabel label={result.risk_label} />
-              </div>
-              <h2 className="mt-6 mb-3 border-b border-ash-700 pb-1 text-xl text-gold-light">Top three reasons</h2>
-              <Reasons result={result} txn={txn} />
-              <p className="mt-4 text-xs text-ash-400">Scored by: {MODEL_NAMES[result.model_used] ?? result.model_used}</p>
-              {result.saved === false && (
-                <p role="alert" className="mt-2 text-xs font-semibold text-gold-light">
-                  This check could not be saved to history.
-                </p>
-              )}
-            </>
-          )}
+          {status === 'error' && <ErrorState message={check.message} onRetry={() => send(txn)} />}
 
-          <p className="mt-5 border-t border-ash-700 pt-4 text-xs leading-relaxed text-ash-400">
-            {health.data && `Current API model: ${MODEL_NAMES[health.data.model] ?? health.data.model}. `}
+          <ModelCard
+            tag={WITH_BALANCES}
+            status={status}
+            txn={txn}
+            score={status === 'done' ? { value: result.fraud_probability, label: result.risk_label, top_features: result.top_features } : null}
+          >
+            {status === 'done' && (
+              <p className="mt-4 text-xs text-ash-400">
+                {MODEL_NAMES[result.model_used] ?? result.model_used}. Balances give the answer away in this dataset, so this
+                score looks far better than it would in real life.
+              </p>
+            )}
+          </ModelCard>
+
+          <ModelCard
+            tag={WITHOUT_BALANCES}
+            status={status}
+            txn={txn}
+            ticks={balanceFree ? [balanceFree.threshold * 100] : []}
+            score={balanceFree ? { value: balanceFree.risk_score, label: balanceFree.risk_label, top_features: balanceFree.top_features } : null}
+            error={result?.no_balances_error}
+          >
+            {balanceFree && (
+              <p className="mt-4 text-xs text-ash-400">
+                {balanceFree.sender_history + balanceFree.receiver_history === 0
+                  ? 'Neither account has earlier activity in the PaySim log, so this model has little to go on. '
+                  : `Account history before hour ${txn.step}: ${balanceFree.sender_history} sent by the sender, ${balanceFree.receiver_history} received by the receiver. `}
+                Flagged high from {riskScore(balanceFree.threshold)} (the mark on the gauge). A risk score, not a
+                probability. It misses most fraud.
+              </p>
+            )}
+          </ModelCard>
+
+          {status === 'done' && result.saved === false && (
+            <p role="alert" className="text-center text-xs font-semibold text-gold-light">
+              This check could not be saved to history.
+            </p>
+          )}
+          <p className="text-center text-xs leading-relaxed text-ash-400">
             {health.loading && 'Contacting the API… '}
             {health.error && 'Model status is unavailable. '}
-            The model relies on balance fields that give the answer away, so treat scores as a demonstration.{' '}
+            Treat both scores as a demonstration.{' '}
             <a href="#results" className="text-gold underline underline-offset-2">
-              See the honest results
+              See how well each model does
             </a>
             .
           </p>
-        </section>
+        </div>
       </div>
     </>
   )

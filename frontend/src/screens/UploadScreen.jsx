@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { UPLOAD_MAX_BYTES, UPLOAD_MAX_ROWS, uploadCsv } from '../api.js'
-import { ErrorState, Loading, PageTitle, RiskLabel } from '../components/ui.jsx'
+import { ErrorState, Loading, ModelTag, PageTitle, RiskLabel, WITH_BALANCES } from '../components/ui.jsx'
 import { money, riskScore, typeLabel } from '../format.js'
 import { SAMPLE_FRAUD, SAMPLE_NORMAL } from '../samples.js'
 
@@ -106,6 +106,10 @@ export default function UploadScreen() {
         Score up to {UPLOAD_MAX_ROWS.toLocaleString('en-US')} transactions from a CSV in PaySim column format. Uploaded rows
         are not added to History.
       </PageTitle>
+      <p className="-mt-3 mb-6 flex flex-wrap items-center gap-3 text-sm text-ash-400">
+        <ModelTag>{WITH_BALANCES}</ModelTag>
+        Uploads are scored by this model only. Its scores look far better than real life would.
+      </p>
 
       <div className="space-y-6">
         <section className="panel">

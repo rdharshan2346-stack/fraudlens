@@ -1,6 +1,17 @@
 import { useCallback, useEffect, useState } from 'react'
 import { explain } from '../reasons.js'
 
+export const WITH_BALANCES = 'Uses balances'
+export const WITHOUT_BALANCES = 'No balances'
+
+export function ModelTag({ children }) {
+  return (
+    <span className="inline-block rounded-full border border-gold-deep px-3 py-1 text-[11px] font-bold tracking-widest text-gold-light uppercase">
+      {children}
+    </span>
+  )
+}
+
 export function RiskLabel({ label }) {
   const style = {
     high: 'border-risk text-risk',
