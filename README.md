@@ -3,7 +3,11 @@
 Fraud detection pipeline built on the [PaySim](https://www.kaggle.com/datasets/ealaxi/paysim1)
 synthetic mobile-money transaction log (`paysim/PS_20174392719_1491204439457_log.csv`, 6.36M rows,
 ~0.13% fraud). Covers data loading, feature engineering, model training/comparison, SHAP
-explainability, a FastAPI scoring endpoint and a Streamlit dashboard.
+explainability, a FastAPI service, a React app and a Streamlit dashboard.
+
+The app shows two scores for each transaction: one from a model that **uses balances** (which give
+the answer away in this dataset) and one from a model with **no balances**, which is the honest one
+and is weak.
 
 To keep everything fast on a laptop, all experiments run on a **stratified 20% sample** of the raw
 CSV (`src/data.py`), which preserves the original fraud rate.
@@ -20,10 +24,15 @@ CSV (`src/data.py`), which preserves the original fraud rate.
   the best model.
 - **`src/history.py`** — past-only history/graph features on the full log, then a 20% sample.
 - **`src/final.py`** — three feature sets, three models, time split and 5-fold CV.
+- **`src/account_features.py`** — past-only account features, defined once for training and for
+  serving, and the SQLite store the API reads them from.
+- **`src/model_c.py`** — the second round on the no-balance model: tuning, one test run, calibration.
+- **`src/scoring_c.py`** — serves the no-balance model.
 - **`src/explain.py`** — SHAP summary/bar plots for the best model.
 - **`src/scoring.py`** — shared fraud-scoring logic (feature building + prediction + SHAP reasons)
   used by both the API and the dashboard.
-- **`api/main.py`** — FastAPI `POST /predict` endpoint.
+- **`api/main.py`** — FastAPI service: scoring, history and CSV upload.
+- **`frontend/`** — React app (see [`frontend/README.md`](frontend/README.md)).
 - **`app.py`** — Streamlit dashboard with a risk gauge and sample-transaction buttons.
 - **`explore.ipynb`** — EDA notebook with three key findings (see below).
 
@@ -38,7 +47,11 @@ python -m src.history                     # builds data/sample.pkl from the full
 python -m src.final --set C --model xgboost   # repeat for sets A/B/C and each model
 python -m src.final --collect             # needs all nine runs; writes results/final.csv
 
-# 2b. Rebuild the API's model. This OVERWRITES models/best_model.joblib
+# 2b. Set up the "no balances" model (see "No-balance model" below)
+python -m src.account_features
+python -m src.model_c build
+
+# 2c. Rebuild the "uses balances" model. This OVERWRITES models/best_model.joblib
 python -m src.train
 
 # 3. Generate SHAP explainability plots
@@ -59,27 +72,51 @@ streamlit run app.py
 # 6. Run the API and React frontend together (Windows)
 .\start.bat
 
-# 7. Run the tests (needs models/best_model.joblib; never touches data/history.db)
+# 7. Run the tests (needs models/best_model.joblib; never touches data/history.db).
+#    Tests of the no-balance model are skipped if it has not been set up.
 python -m pytest
 ```
+
+### No-balance model
+
+The model file and account store are built locally and are not in git.
+
+```bash
+python -m src.account_features   # data/account_history.db (about 560 MB) and data/sample_v2.pkl
+python -m src.model_c build      # models/model_c_v2.joblib, from the choice in results/
+```
+
+`build` reproduces the evaluated model exactly and never loads test rows. To redo the choice itself,
+run `python -m src.model_c tune` (30 settings, train and validation only) and then
+`python -m src.model_c final`, which evaluates the test period once and refuses to run again while
+`results/model_c_test.csv` exists. Without these files the app still works and says that the
+"no balances" score is not set up.
 
 ## API
 
 | endpoint | what it does |
 |---|---|
-| `GET /health` | status and model name |
-| `POST /predict` | score one transaction, return the top three reasons, and save the check |
+| `GET /health` | status, model name and `no_balances_ready` |
+| `POST /predict` | score one transaction with both models, return each one's top three reasons, and save the check |
 | `GET /history?limit=&offset=` | saved checks, newest first (`limit` up to 500) |
 | `DELETE /history` | delete every saved check |
 | `POST /upload` | score a CSV (multipart field `file`); returns counts, riskiest rows, bad rows and a results CSV |
 
+- **Two scores:** `fraud_probability`, `risk_label`, `model_used` and `top_features` belong to the
+  model that uses balances. `no_balances` holds the other one (`risk_score`, `risk_label`,
+  `threshold`, `top_features` with each feature's value, and how much history was found), or `null`
+  with `no_balances_error`.
+- **Account history:** read from `data/account_history.db`, opened read-only, using only hours
+  before the transaction's `step`. It comes from the PaySim log; checks made in the app are never
+  added. Set `FRAUD_ACCOUNT_DB` to use another file.
 - **Validation:** money fields must be finite, from 0 to 1 trillion; `step` 1-744; `type` one of the
   five PaySim types; account IDs 1-64 characters. Anything else gets a 422 naming the field. A
   payment larger than the balance is **not** rejected, because PaySim has legitimate rows like that.
 - **History:** single checks are saved in `data/history.db` (SQLite, git-ignored); uploaded rows are
   not. Set `FRAUD_HISTORY_DB` to use another file.
 - **Upload:** PaySim column names on the first line, extra columns ignored, one row per line, at most
-  10,000 rows and 5 MB. Bad rows are listed by line number and the rest are still scored.
+  10,000 rows and 5 MB. Bad rows are listed by line number and the rest are still scored. Uploads
+  are scored by the model that **uses balances** only.
 - **Access:** there is **no login**. The API listens on 127.0.0.1 and accepts only that host name.
   If you expose the frontend with `npm run dev -- --host`, anyone on your network can read and
   delete the history.
@@ -98,10 +135,43 @@ PaySim cancels transactions it detects as fraud, so `oldbalanceOrg`, `newbalance
 | B | A without the calculated `errorBalanceOrig`, `errorBalanceDest`, `accountEmptied` (raw balances stay) |
 | C | **no balance information**: amount, type, hour of day, merchant flag, account history |
 
-**Set C is weak.** The best set C model (XGBoost) catches 228 of 858 frauds (27%) in the latest
-period, with 57 false alarms (80% precision).
+**Set C is weak.** The model the app now serves (second round, below) catches 288 of 858 frauds
+(34%) in the latest period, with 97 false alarms (75% precision).
 
-### Method
+### Second round on set C
+
+Four past-only features were added (receiver's payments and total in the last 24 hours, and the
+amount compared with the receiver's past average and largest), checked against brute force
+(`python -m src.check_account_features`), and XGBoost was tuned on 30 settings. The setting with the
+best validation PR-AUC was kept only if it beat the old model on validation **and** on four
+expanding-window time folds inside train + validation. The test period was then run once.
+
+| | old | new |
+|---|---|---|
+| PR-AUC, validation | 0.277 | 0.411 |
+| PR-AUC, time folds (mean ± std) | 0.300 ± 0.043 | 0.387 ± 0.038 |
+| PR-AUC, test | 0.457 | 0.514 |
+| precision, test | 0.800 | 0.748 |
+| recall, test | 0.266 | 0.336 |
+| F1, test | 0.399 | 0.463 |
+| frauds caught / missed | 228 / 630 | 288 / 570 |
+| false alarms | 57 | 97 |
+
+- **Tuning did almost all of it.** The old features with the new settings reach 0.403 on validation
+  and 0.380 on the folds; the new features add only about 0.008. On their own, with the old
+  settings, they did not help on the folds (0.298 against 0.300).
+- Chosen: 600 trees, depth 10, learning rate 0.02, `reg_lambda` 20, `colsample_bytree` 0.6 and no
+  extra weight on frauds. Threshold 0.33, from validation.
+- **Calibration did not hold.** Isotonic calibration fitted on validation predicts only 48% as many
+  frauds as the test period had. Scores between 1% and 10% came true 14% of the time, not 3%. The
+  app therefore shows the raw model output as a **risk score**, not a probability.
+- The new features ignore balances, so they are available to a bank before a payment settles.
+
+Details: [`results/model_c_selection.csv`](results/model_c_selection.csv),
+[`model_c_tuning.csv`](results/model_c_tuning.csv), [`model_c_test.csv`](results/model_c_test.csv)
+and [`model_c_reliability.csv`](results/model_c_reliability.csv). The tables below are round one.
+
+### Method (round one)
 
 - **History features** (`src/history.py`): for sender and receiver, past count, past total amount,
   hours since last transaction and distinct past counterparties, plus past count of the same
@@ -149,7 +219,7 @@ CV shuffles rows across time, and the test period has about 5x the validation fr
 rise with the fraud rate. Confusion counts for every row are in
 [`results/final.csv`](results/final.csv).
 
-### What set C relies on
+### What set C relied on (round one)
 
 Share of mean |SHAP| on validation data: CASH_OUT type 20%, merchant flag 19%, amount 17%, receiver
 past count 9%, CASH_IN type 9%, hour of day 8%, receiver past amount 8%. Sender history is nearly
@@ -157,31 +227,36 @@ useless: only 0.15% of rows have a sender seen before (receivers: 56%).
 
 ### Serving
 
-The API still serves the **earlier random forest**, which uses post-transaction balances and was
-trained on a random split (`python -m src.train`; numbers in
+The "uses balances" score comes from the **earlier random forest**, which uses post-transaction
+balances and was trained on a random split (`python -m src.train`; numbers in
 [`results/model_comparison.csv`](results/model_comparison.csv) and
-[`results/ablation.csv`](results/ablation.csv), both superseded by the tables above). The best set C
-model is saved separately as `models/best_model_setC.joblib` (with its threshold) and is not used
-by the API yet.
+[`results/ablation.csv`](results/ablation.csv), both superseded by the tables above). The "no
+balances" score comes from `models/model_c_v2.joblib`.
 
-Latency of the current API, `POST /predict`, 1000 sequential local requests after 20 warm-up calls:
-**mean 38.3 ms, p95 39.7 ms**. Model prediction is the larger part (about 27 ms for one row, against
-5 ms for SHAP).
+The no-balance model gets the same features and scores in the API as in training, checked on real
+PaySim rows (`tests/test_no_balances.py`). The random forest does not quite: training computed its
+features from float32 money and the API uses exact values. On 600 real rows this moved 11 scores by
+at most 0.04 and changed no label.
+
+Latency of `POST /predict` with both models, 1000 sequential local requests after 20 warm-up calls:
+**mean 62 ms, p95 73 ms** (with one model it was 38 ms and 40 ms).
 
 ### Limitations
 
 - **PaySim is synthetic.** These scores say little about performance on real payments.
-- **Balance features leak.** Sets A and B (and the model the API serves) look far better than
-  anything achievable without balances. Do not quote them as real-world performance.
+- **Balance features leak.** The "uses balances" score, the upload results and sets A and B look far
+  better than anything achievable without balances. Do not quote them as real-world performance.
+- **The no-balance model is weak.** On the latest period it misses two frauds in three (recall 34%)
+  and one alert in four is a false alarm. It could order a review queue, not block payments.
+- **Scores are not probabilities.** Calibration did not hold on the test period, where fraud was
+  about five times as frequent as in validation.
+- **Account history is only the PaySim log.** A made-up account has none, checks made in the app are
+  not added, and a real system would need a store that is updated as payments arrive.
 - **Simulator timing artifact.** In training data the fraud rate is 10% between 02:00 and 06:00 and
-  0.05% between 10:00 and 18:00, because legitimate volume drops while fraud does not. Set C
-  benefits from this through `hour_of_day`.
-- **One time split.** Only 158 validation frauds; XGBoost and random forest are effectively tied
-  there (0.277 vs 0.269), though XGBoost is ahead in CV (0.358 vs 0.237).
-- **History is not available at serving time.** Using set C live needs a store of each account's
-  past transactions. The API currently fills graph features with "unseen account" values.
-- The probabilities are not calibrated (XGBoost's set C threshold is 0.997), so they are scores, not
-  real fraud probabilities.
+  0.05% between 10:00 and 18:00, because legitimate volume drops while fraud does not. The
+  no-balance model benefits from this through `hour_of_day`.
+- **One time split.** Only 158 validation frauds were used to choose among 30 settings, and both
+  rounds were measured on the same test period. The second choice did not use it.
 
 ### EDA key findings (`explore.ipynb`)
 
@@ -197,8 +272,10 @@ Latency of the current API, `POST /predict`, 1000 sequential local requests afte
   so using it as a feature would be label leakage.
 - The older graph features (`src/graph_features.py`, used by the API model) carry negligible SHAP
   weight. `src/history.py` replaces them for the evaluation above.
+- The Streamlit dashboard (`app.py`) shows only the model that uses balances.
 - At API/dashboard inference time there's no historical graph for a single transaction, so graph
   features fall back to the same "unseen account" defaults used for test-time accounts the training
   graph never saw.
-- Risk labels: probability >= 0.7 is "high", >= 0.3 is "medium", else "low" — a judgment call, easy
-  to retune in `src/scoring.py`.
+- Risk labels with balances: 0.7 or more is "high", 0.3 or more is "medium", else "low" — a judgment
+  call, easy to retune in `src/scoring.py`. Without balances there are two labels, split at the
+  model's own threshold.

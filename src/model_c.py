@@ -2,6 +2,7 @@
 
     python -m src.model_c tune    # train + validation only: new features, 30 settings, time folds
     python -m src.model_c final   # the one test run (metrics and calibration); refuses to repeat
+    python -m src.model_c build   # recreate the model file from the recorded choice; no test rows
 
 "Old" is the Phase 1 model: the same features and XGBoost settings on data/sample.pkl.
 "New" adds four past-only features (data/sample_v2.pkl) and tunes XGBoost.
@@ -166,20 +167,39 @@ def reliability(y, probability):
     ]
 
 
+def fit_chosen(df, t1, t2):
+    """The chosen model, fitted on train, with its threshold taken from validation."""
+    choice = json.loads((RESULTS_DIR / "model_c_choice.json").read_text())
+    columns = NEW_COLUMNS if choice["features"] == "new" else OLD_COLUMNS
+    train, val = df["step"] <= t1, (df["step"] > t1) & (df["step"] <= t2)
+    model = make_model(choice["params"], df.loc[train, "isFraud"]).fit(df.loc[train, columns], df.loc[train, "isFraud"])
+    threshold = best_f1_threshold(df.loc[val, "isFraud"], model.predict_proba(df.loc[val, columns])[:, 1])
+    return model, columns, threshold
+
+
+def save(model, columns, threshold):
+    MODELS_DIR.mkdir(exist_ok=True)
+    joblib.dump({"model": model, "model_name": "xgboost", "feature_columns": columns,
+                 "threshold": threshold}, MODEL_PATH)
+
+
+def build():
+    df, t1, t2 = load(SAMPLE_V2_PATH, with_test=False)
+    model, columns, threshold = fit_chosen(df, t1, t2)
+    save(model, columns, threshold)
+    print(f"saved {MODEL_PATH} (threshold {threshold:.6f})")
+
+
 def final():
     test_path = RESULTS_DIR / "model_c_test.csv"
     if test_path.exists():
         raise SystemExit(f"{test_path} exists: the test set is evaluated once. Not running again.")
-    choice = json.loads((RESULTS_DIR / "model_c_choice.json").read_text())
-    columns = NEW_COLUMNS if choice["features"] == "new" else OLD_COLUMNS
     df, t1, t2 = load(SAMPLE_V2_PATH, with_test=True)
     train, val, test = df["step"] <= t1, (df["step"] > t1) & (df["step"] <= t2), df["step"] > t2
     y = df["isFraud"].to_numpy()
 
-    model = make_model(choice["params"], y[train]).fit(df.loc[train, columns], y[train])
+    model, columns, threshold = fit_chosen(df, t1, t2)
     margin = model.predict(df.loc[:, columns], output_margin=True).astype("float64")
-    probability = model.predict_proba(df.loc[val, columns])[:, 1]
-    threshold = best_f1_threshold(y[val], probability)
 
     # Calibration method: fit on the earlier half of validation, compare log loss on the later half.
     middle = df.loc[val, "step"].median()
@@ -213,9 +233,7 @@ def final():
     pd.DataFrame(bands).to_csv(RESULTS_DIR / "model_c_reliability.csv", index=False, float_format="%.6f")
     held = bool(0.8 <= rows[1]["predicted_over_actual"] <= 1.25 and rows[1]["worst_band_gap"] <= 0.10)
 
-    MODELS_DIR.mkdir(exist_ok=True)
-    joblib.dump({"model": model, "model_name": "xgboost", "feature_columns": columns,
-                 "threshold": threshold, "calibration_held": held}, MODEL_PATH)
+    save(model, columns, threshold)
     print(out.to_string(index=False))
     print(pd.DataFrame(bands).to_string(index=False))
     print(f"calibration held on test: {held}; saved {MODEL_PATH}")
@@ -223,5 +241,5 @@ def final():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("stage", choices=["tune", "final"])
-    {"tune": tune, "final": final}[parser.parse_args().stage]()
+    parser.add_argument("stage", choices=["tune", "final", "build"])
+    {"tune": tune, "final": final, "build": build}[parser.parse_args().stage]()

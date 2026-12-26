@@ -37,7 +37,7 @@ function ModelName({ row, chosen }) {
   return (
     <>
       {MODEL_NAMES[row.model] ?? row.model}
-      {chosen && <span className="ml-2 text-[10px] font-bold tracking-widest text-gold uppercase">Selected</span>}
+      {chosen && <span className="ml-2 text-[10px] font-bold tracking-widest text-gold uppercase">Best in round one</span>}
     </>
   )
 }
@@ -104,8 +104,8 @@ function SetSection({ set, rows, chosen }) {
   )
 }
 
-function Summary({ best }) {
-  const { tp, fn, fp, recall, precision } = best.test
+function Summary({ test }) {
+  const { tp, fn, fp, recall, precision } = test
   const stats = [
     [`${Math.round(recall * 100)}%`, `of frauds caught (${count(tp)} of ${count(tp + fn)})`],
     [`${Math.round((1 - recall) * 100)}%`, `of frauds missed (${count(fn)})`],
@@ -114,7 +114,7 @@ function Summary({ best }) {
   return (
     <section className="rounded-2xl border border-gold-deep bg-gradient-to-br from-ash-800 to-ash-900 p-5 sm:p-7">
       <p className="eyebrow">Without balance data, detection is weak</p>
-      <h2 className="mt-2 text-2xl sm:text-3xl">{MODEL_NAMES[best.model] ?? best.model}, latest time period</h2>
+      <h2 className="mt-2 text-2xl sm:text-3xl">The “no balances” model, latest time period</h2>
       <dl className="mt-4 grid gap-4 sm:grid-cols-3">
         {stats.map(([value, text]) => (
           <div key={text} className="flex flex-col-reverse justify-end">
@@ -127,6 +127,91 @@ function Summary({ best }) {
   )
 }
 
+// A small table that fits a phone: first column is the label.
+function Compare({ head, rows }) {
+  return (
+    <table className="mt-4 w-full text-right text-sm lining-nums tabular-nums">
+      <thead>
+        <tr className="border-b border-ash-700 text-xs text-ash-400">
+          {head.map((name, i) => (
+            <th key={name} scope="col" className={`py-2 pl-2 align-bottom font-semibold ${i ? '' : 'text-left !pl-0'}`}>
+              {name}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(([label, ...cells]) => (
+          <tr key={label} className="border-b border-ash-800">
+            <th scope="row" className="py-2.5 pr-1 text-left font-normal text-ash-400">
+              {label}
+            </th>
+            {cells.map((cell, i) => (
+              <td key={head[i + 1]} className="py-2.5 pl-2 font-semibold">
+                {cell}
+              </td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+function SecondRound({ selection, before, after }) {
+  const named = Object.fromEntries(selection.map((r) => [r.model, r]))
+  const old = named['old features, old settings']
+  const tuned = named['new features, tuned settings']
+  const settingsOnly = named['old features, tuned settings']
+  const folds = (r) => `${fixed(r.fold_mean)} ± ${fixed(r.fold_std)}`
+  return (
+    <section className="panel">
+      <h2 className="text-2xl">Second round: old against new</h2>
+      <p className="mt-1 text-sm text-ash-400">
+        Four past-only features were added and XGBoost was tuned on 30 settings. The choice used validation data and time
+        folds only; the test period was run once, afterwards.
+      </p>
+      <Compare
+        head={['', 'Old', 'New']}
+        rows={[
+          ['PR-AUC, validation', fixed(old.val_pr_auc), fixed(tuned.val_pr_auc)],
+          ['PR-AUC, time folds', folds(old), folds(tuned)],
+          ['PR-AUC, test', fixed(before.pr_auc), fixed(after.pr_auc)],
+          ['Precision, test', fixed(before.precision), fixed(after.precision)],
+          ['Recall, test', fixed(before.recall), fixed(after.recall)],
+          ['F1, test', fixed(before.f1), fixed(after.f1)],
+          ['Frauds caught', count(before.tp), count(after.tp)],
+          ['Frauds missed', count(before.fn), count(after.fn)],
+          ['False alarms', count(before.fp), count(after.fp)],
+        ]}
+      />
+      <p className="mt-4 text-sm leading-relaxed text-ash-400">
+        Tuning did almost all of it. The old features with the new settings reach {fixed(settingsOnly.val_pr_auc)} on
+        validation and {fixed(settingsOnly.fold_mean)} on the folds, so the new features add very little.
+      </p>
+    </section>
+  )
+}
+
+function Calibration({ test, bands }) {
+  const percent = (v) => `${(v * 100).toFixed(v < 0.01 ? 2 : 1)}%`
+  return (
+    <section className="panel">
+      <h2 className="text-2xl">Is the score a probability? No</h2>
+      <p className="mt-1 text-sm leading-relaxed text-ash-400">
+        The score was calibrated on validation data. On the later test period it predicted only{' '}
+        {Math.round(test.predicted_over_actual * 100)}% as many frauds as really happened, so the app calls it a risk score.
+      </p>
+      <Compare
+        head={['Calibrated score', 'Test rows', 'Predicted fraud', 'Actual fraud']}
+        rows={bands
+          .filter((b) => b.rows > 0)
+          .map((b) => [`${Math.round(b.low * 100)}–${Math.round(b.high * 100)}%`, count(b.rows), percent(b.predicted), percent(b.observed)])}
+      />
+    </section>
+  )
+}
+
 export default function ResultsScreen() {
   const { data, loading, error, retry } = useData(getResults)
 
@@ -134,19 +219,27 @@ export default function ResultsScreen() {
   if (loading) body = <Loading>Loading results…</Loading>
   else if (error) body = <ErrorState message={error} onRetry={retry} />
   else {
-    const sets = group(data)
+    const sets = group(data.rounds)
     // Same rule as src/final.py: the set C model with the best validation PR-AUC.
     const best = sets.C.reduce((a, b) => (b.val.pr_auc > a.val.pr_auc ? b : a))
+    const after = data.test.find((r) => r.eval === 'test')
     body = (
       <div className="space-y-6">
-        <Summary best={best} />
+        <Summary test={after} />
+        <SecondRound selection={data.selection} before={best.test} after={after} />
+        <Calibration test={after} bands={data.reliability.filter((r) => r.eval === 'test')} />
+        <h2 className="pt-4 text-3xl">First round: what balance data does</h2>
+        <p className="!mt-2 text-sm leading-relaxed text-ash-400">
+          Three feature sets before the second round. The app’s “uses balances” score comes from an older random forest
+          that is not in these tables; sets A and B show how much balance data flatters a model.
+        </p>
         {SETS.map((set) => (
           <SetSection key={set.id} set={set} rows={sets[set.id]} chosen={set.id === 'C' ? best : null} />
         ))}
         <p className="text-xs leading-relaxed text-ash-400">
           Models train on the earliest period, set thresholds on the next and are tested on the latest. The 5-fold column
           excludes the test period. The test period has a higher fraud rate than validation, so their scores are not
-          directly comparable. Source: results/final.csv.
+          directly comparable. Sources: the CSV files in results/.
         </p>
       </div>
     )
@@ -155,7 +248,7 @@ export default function ResultsScreen() {
   return (
     <>
       <PageTitle eyebrow="Model evaluation" title="Results">
-        Read set C first. It is the only one that avoids balance fields, which reveal the answer in this dataset.
+        Only results without balance data are honest: balance fields reveal the answer in this dataset.
       </PageTitle>
       {body}
     </>

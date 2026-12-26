@@ -4,6 +4,9 @@
 // Results and limitations are read from files in this repo.
 import readme from '../../README.md?raw'
 import finalCsv from '../../results/final.csv?raw'
+import reliabilityCsv from '../../results/model_c_reliability.csv?raw'
+import selectionCsv from '../../results/model_c_selection.csv?raw'
+import testCsv from '../../results/model_c_test.csv?raw'
 
 export const PREDICT_TIMEOUT_MS = 10_000
 const HEALTH_TIMEOUT_MS = 5_000
@@ -69,13 +72,25 @@ export function predict(txn) {
   })
 }
 
-// results/final.csv -> one object per row, numbers parsed.
-export async function getResults() {
-  const [header, ...lines] = finalCsv.trim().split(/\r?\n/)
-  const keys = header.split(',')
-  return lines.map((line) =>
-    Object.fromEntries(line.split(',').map((v, i) => [keys[i], Number.isNaN(Number(v)) ? v : Number(v)])),
+// CSV text -> one object per row, numbers parsed. Quoted fields may contain commas.
+function parseCsv(text) {
+  const [keys, ...rows] = text
+    .trim()
+    .split(/\r?\n/)
+    .map((line) => [...line.matchAll(/(?:^|,)("[^"]*"|[^,]*)/g)].map((m) => m[1].replace(/^"|"$/g, '')))
+  return rows.map((row) =>
+    Object.fromEntries(row.map((v, i) => [keys[i], v === '' || Number.isNaN(Number(v)) ? v : Number(v)])),
   )
+}
+
+// The evaluation files in results/.
+export async function getResults() {
+  return {
+    rounds: parseCsv(finalCsv),
+    selection: parseCsv(selectionCsv),
+    test: parseCsv(testCsv),
+    reliability: parseCsv(reliabilityCsv),
+  }
 }
 
 // The bullet list under "### Limitations" in README.md.

@@ -3,9 +3,12 @@ import { ErrorState, Loading, PageTitle, useData } from '../components/ui.jsx'
 
 const STEPS = [
   ['Learn', 'Models study PaySim, a simulated log of mobile-money transactions in which fraud is very rare.'],
-  ['Score', 'A transaction’s details are turned into features, and the model returns a risk score from 0 to 100.'],
-  ['Label', 'A score of 70 or more is high risk, 30 or more is medium, and anything lower is low.'],
-  ['Explain', 'SHAP measures how much each feature pushed this score up or down. The three largest are shown.'],
+  ['Score', 'Two models score each check from 0 to 100. One uses account balances; the other never sees them.'],
+  [
+    'Label',
+    'With balances, 70 or more is high risk and 30 or more is medium. Without balances there is one threshold of its own, marked on its gauge.',
+  ],
+  ['Explain', 'SHAP measures how much each feature pushed a score up or down. The three largest are shown for each model.'],
 ]
 
 // Just the **bold** and `code` markers used in the README.
@@ -39,8 +42,10 @@ export default function AboutScreen() {
           ))}
         </ol>
         <p className="mt-4 text-sm leading-relaxed text-ash-400">
-          Scores and reasons come from the fraud API running on your computer. Its model uses account balances, which
-          give the answer away in this dataset, so read the Results page before trusting a score.
+          Scores and reasons come from the fraud API running on your computer. Balances give the answer away in this
+          dataset, so the “uses balances” score flatters itself. The “no balances” model looks up what each account did
+          earlier in the PaySim log, using only hours before the transaction; checks made here are never added to that
+          record. It is the more honest score and still misses most fraud. Uploaded files are scored with balances only.
         </p>
       </section>
 

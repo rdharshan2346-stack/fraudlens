@@ -13,6 +13,10 @@ if not exist "models\best_model.joblib" (
   pause
   exit /b 1
 )
+set missing=
+if not exist "models\model_c_v2.joblib" set missing=1
+if not exist "data\account_history.db" set missing=1
+if defined missing echo Note: the "no balances" score is not set up. See "No-balance model" in README.md.
 where npm >nul 2>nul
 if errorlevel 1 (
   echo Node.js is not installed or not on PATH.
