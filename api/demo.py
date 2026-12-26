@@ -6,6 +6,7 @@ history in their own browser), uploads are smaller and requests are rate limited
 The limits are held in memory, so they apply to one server process.
 """
 import ipaddress
+import logging
 import math
 import os
 import threading
@@ -28,9 +29,13 @@ def enabled() -> bool:
 
 
 def allowed_hosts() -> list[str]:
-    """Host names the server answers to. A public copy adds its own in FRAUD_ALLOWED_HOSTS."""
-    extra = os.environ.get("FRAUD_ALLOWED_HOSTS", "") if enabled() else ""
-    return ["127.0.0.1", "localhost"] + [h.strip() for h in extra.split(",") if h.strip()]
+    """Host names the server answers to. A public copy adds its own in FRAUD_ALLOWED_HOSTS;
+    Render's own name for the service (RENDER_EXTERNAL_HOSTNAME) is added for you."""
+    extra = []
+    if enabled():
+        extra = os.environ.get("FRAUD_ALLOWED_HOSTS", "").split(",")
+        extra.append(os.environ.get("RENDER_EXTERNAL_HOSTNAME", ""))
+    return ["127.0.0.1", "localhost"] + [h.strip() for h in extra if h.strip()]
 
 
 def _one_visitor(address: str) -> str:
@@ -95,12 +100,23 @@ class RateLimiter:
 
 limiter = RateLimiter()
 
+VISITOR_CHECKS = 3  # requests logged after each start, to set FRAUD_PROXY_HOPS by
+
 
 class DemoGuard:
     """Refuses oversized or too frequent requests before their body is read."""
 
     def __init__(self, app):
         self.app = app
+        self.logged = 0
+
+    def _log_visitor(self, scope):
+        if self.logged >= VISITOR_CHECKS:
+            return
+        self.logged += 1
+        forwarded = b", ".join(v for k, v in scope["headers"] if k == b"x-forwarded-for")
+        logging.getLogger("uvicorn.error").info(
+            "visitor check: X-Forwarded-For=%r, counted as %s", forwarded.decode("latin-1")[:300], visitor(scope))
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http" and scope["method"] == "POST" and enabled():
@@ -123,6 +139,7 @@ class DemoGuard:
             what = "file" if path == "/upload" else "request"
             limit = UPLOAD_MAX_BYTES if path == "/upload" else BODY_MAX_BYTES[path]
             return JSONResponse({"detail": f"The {what} is larger than the demo's limit of {limit // 1024} KB."}, 413)
+        self._log_visitor(scope)
         seconds = limiter.wait(path, visitor(scope))
         if seconds:
             message = f"Too many requests for the demo. Try again in {seconds} seconds."

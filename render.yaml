@@ -1,0 +1,31 @@
+# Render Blueprint for the public demo: one free web service serving the web app and the API.
+services:
+  - type: web
+    name: fraudlens
+    runtime: python
+    plan: free
+    region: singapore
+    branch: master
+    autoDeployTrigger: "off" # a push does not deploy; deploy by hand
+    buildCommand: bash deploy/build.sh
+    # --no-proxy-headers: Render sets FORWARDED_ALLOW_IPS=*, which would let a
+    # visitor choose their own address. api/demo.py reads the header itself.
+    startCommand: uvicorn api.site:app --host 0.0.0.0 --port $PORT --workers 1 --no-proxy-headers
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.2
+      - key: NODE_VERSION
+        value: 24.18.1
+      - key: FRAUD_DEMO
+        value: "1"
+      - key: FRAUD_ACCOUNT_DB
+        value: data/account_history_small.db
+      - key: FRAUD_PROXY_HOPS # check against the log after the first deploy
+        value: "1"
+      - key: OMP_NUM_THREADS
+        value: "1"
+      - key: OPENBLAS_NUM_THREADS
+        value: "1"
+      - key: GITHUB_TOKEN # asked for on creation; needed while the repository is private
+        sync: false

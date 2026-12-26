@@ -1,0 +1,30 @@
+{
+ "repo": "rdharshan2346-stack/fraudlens",
+ "tag": "demo-data-v1",
+ "files": [
+  {
+   "name": "best_model.joblib",
+   "path": "models/best_model.joblib",
+   "gzip": false,
+   "size": 5770298,
+   "sha256": "7f6f0da21fff141fc1b3421fc270960dd649e975d2ff04c7ab497160c757a6fb",
+   "content_sha256": "7f6f0da21fff141fc1b3421fc270960dd649e975d2ff04c7ab497160c757a6fb"
+  },
+  {
+   "name": "model_c_v2.joblib",
+   "path": "models/model_c_v2.joblib",
+   "gzip": false,
+   "size": 2875886,
+   "sha256": "cd161c682d96e85bd82f729bd32f7e183def835ca690ec2846de3b92d219c9c5",
+   "content_sha256": "cd161c682d96e85bd82f729bd32f7e183def835ca690ec2846de3b92d219c9c5"
+  },
+  {
+   "name": "account_history_small.db.gz",
+   "path": "data/account_history_small.db",
+   "gzip": true,
+   "size": 86608328,
+   "sha256": "bfffcd0cf7bda50b00f335876e6a6461438fa49c2c25d0e34dffbfa574383543",
+   "content_sha256": "e531a4940630d0a049889c27da75488373a19da1b72db131d77ac56cb6df8e6d"
+  }
+ ]
+}

@@ -28,6 +28,10 @@ from src.scoring_c import NoBalanceScorer, store_path
 log = logging.getLogger("uvicorn.error")
 app = FastAPI(title="PaySim Fraud Detection API")
 scorer = FraudScorer()
+if demo.enabled():
+    # The saved random forest uses every core. A small shared server is faster and
+    # leaner with one thread; the scores are the same.
+    getattr(scorer.model, "named_steps", {}).get("clf", scorer.model).n_jobs = 1
 
 NOT_BUILT = "The no-balance model is not set up. See \"No-balance model\" in the README."
 try:

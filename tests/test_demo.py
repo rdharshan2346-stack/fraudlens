@@ -43,10 +43,28 @@ def test_only_1_switches_demo_mode_on(monkeypatch, value):
 
 def test_local_mode_ignores_the_public_host_setting(monkeypatch):
     monkeypatch.setenv("FRAUD_ALLOWED_HOSTS", "evil.example")
+    monkeypatch.setenv("RENDER_EXTERNAL_HOSTNAME", "name.onrender.com")
     assert demo.allowed_hosts() == ["127.0.0.1", "localhost"]
 
 
 # ---- on ----
+
+def test_the_host_gives_its_own_name(demo_mode, monkeypatch):
+    monkeypatch.setenv("RENDER_EXTERNAL_HOSTNAME", "name.onrender.com")
+    assert demo.allowed_hosts() == ["127.0.0.1", "localhost", "name.onrender.com"]
+
+
+def test_only_the_first_few_visitors_are_logged(demo_mode, caplog):
+    guard = demo.DemoGuard(app=None)
+    request = {"type": "http", "method": "POST", "path": "/predict", "root_path": "",
+               "headers": [(b"content-length", b"2"), (b"x-forwarded-for", b"203.0.113.5")],
+               "client": ("10.0.0.9", 1)}
+    with caplog.at_level("INFO", logger="uvicorn.error"):
+        for _ in range(10):
+            guard._refusal(request)
+    lines = [m for m in caplog.messages if m.startswith("visitor check")]
+    assert len(lines) == demo.VISITOR_CHECKS == 3
+    assert "203.0.113.5" in lines[0] and "counted as 10.0.0.9" in lines[0]
 
 def test_demo_saves_nothing(demo_mode, client, txn, temp_db):
     body = client.post("/predict", json=txn).json()
@@ -139,6 +157,9 @@ PUBLIC = """
 from fastapi.testclient import TestClient
 from api.site import app
 
+from api.main import scorer
+assert scorer.model.named_steps["clf"].n_jobs == 1  # one thread on a small server
+
 client = TestClient(app, base_url="http://demo.example")
 assert "<title>Fraud Desk</title>" in client.get("/").text
 assert client.get("/api/health").json()["demo"] is True
@@ -146,6 +167,8 @@ txn = dict(step=1, type="TRANSFER", amount=181.0, nameOrig="C1", oldbalanceOrg=1
            nameDest="C2", oldbalanceDest=0.0, newbalanceDest=0.0)
 codes = [client.post("/api/predict", json=txn).status_code for _ in range(31)]
 assert codes == [200] * 30 + [429], codes
+answer = TestClient(app, base_url="http://127.0.0.1", client=("198.51.100.7", 1)).post("/api/predict", json=txn)
+assert answer.json()["fraud_probability"] == EXPECTED, answer.json()  # the same score as with every core
 assert client.get("/api/history").status_code == 403
 assert client.delete("/api/history").status_code == 403
 for path in ("/", "/api/health"):
@@ -169,10 +192,11 @@ def test_public_entry_point_refuses_to_start_without_demo_mode():
     assert result.returncode != 0 and "FRAUD_DEMO=1" in result.stderr
 
 
-def test_public_entry_point(tmp_path):
+def test_public_entry_point(tmp_path, client, txn):
     if not (ROOT / "frontend" / "dist" / "index.html").is_file():
         pytest.skip("the web app is not built (cd frontend && npm run build)")
-    history = tmp_path / "history.db"
-    result = run_public(PUBLIC, FRAUD_DEMO="1", FRAUD_ALLOWED_HOSTS="demo.example", FRAUD_HISTORY_DB=str(history))
+    history = tmp_path / "public.db"
+    local = client.post("/predict", json={**txn, "nameOrig": "C1", "nameDest": "C2"}).json()["fraud_probability"]
+    result = run_public(PUBLIC.replace("EXPECTED", repr(local)), FRAUD_DEMO="1", FRAUD_ALLOWED_HOSTS="demo.example", FRAUD_HISTORY_DB=str(history))
     assert result.returncode == 0, result.stderr[-3000:]
     assert not history.exists()
