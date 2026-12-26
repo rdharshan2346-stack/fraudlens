@@ -39,8 +39,9 @@ class ValuedContribution(FeatureContribution):
 class NoBalanceOut(BaseModel):
     """The second model, which never sees balances."""
 
-    risk_score: float = Field(..., description="0-1, the model's threshold sits at 0.7. Not a probability")
+    risk_score: float = Field(..., description="0-1, the model's output. Not a calibrated probability")
     risk_label: Literal["low", "high"]
+    threshold: float = Field(..., description="risk_label is high from this score up")
     model_used: str
     top_features: list[ValuedContribution]
     sender_history: int = Field(..., description="Earlier payments by the sender found in the PaySim log")
