@@ -28,7 +28,7 @@ function Waiting() {
   )
 }
 
-export default function CheckScreen({ onChecked }) {
+export default function CheckScreen() {
   const [form, setForm] = useState({ ...EMPTY, type: 'TRANSFER' })
   const [errors, setErrors] = useState({})
   const [check, setCheck] = useState({ status: 'idle' })
@@ -63,7 +63,6 @@ export default function CheckScreen({ onChecked }) {
       const result = await predict(txn)
       if (id !== request.current) return
       setCheck({ status: 'done', result, txn })
-      onChecked(txn, result)
       if (health.error) health.retry() // the API is back: clear the warning
     } catch (error) {
       if (id === request.current) setCheck({ status: 'error', message: error.message, txn })
@@ -190,6 +189,11 @@ export default function CheckScreen({ onChecked }) {
               <h2 className="mt-6 mb-3 border-b border-ash-700 pb-1 text-xl text-gold-light">Top three reasons</h2>
               <Reasons result={result} txn={txn} />
               <p className="mt-4 text-xs text-ash-400">Scored by: {MODEL_NAMES[result.model_used] ?? result.model_used}</p>
+              {result.saved === false && (
+                <p role="alert" className="mt-2 text-xs font-semibold text-gold-light">
+                  This check could not be saved to history.
+                </p>
+              )}
             </>
           )}
 

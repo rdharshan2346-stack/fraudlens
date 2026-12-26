@@ -37,3 +37,18 @@ class PredictionOut(BaseModel):
     risk_label: RiskLabel
     model_used: str
     top_features: list[FeatureContribution]
+
+
+class CheckOut(PredictionOut):
+    saved: bool = Field(..., description="False if the check could not be written to history")
+
+
+class HistoryItem(PredictionOut):
+    id: int
+    created_at: str
+    transaction: TransactionIn
+
+
+class HistoryOut(BaseModel):
+    total: int
+    items: list[HistoryItem]

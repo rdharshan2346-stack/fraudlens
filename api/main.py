@@ -3,13 +3,18 @@
 Loads the model saved by src/train.py (via src.scoring.FraudScorer) and
 exposes POST /predict, which scores a single transaction and returns a
 fraud probability, a risk label, and the top 3 features (by local SHAP
-contribution) driving that score.
+contribution) driving that score. Every check is saved (api/history.py);
+GET and DELETE /history read and clear them.
 """
-from fastapi import FastAPI, Request
+import logging
+import sqlite3
+
+from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from api.schemas import PredictionOut, TransactionIn
+from api import history
+from api.schemas import CheckOut, HistoryOut, TransactionIn
 from src.scoring import FraudScorer
 
 app = FastAPI(title="PaySim Fraud Detection API")
@@ -29,6 +34,25 @@ def health():
     return {"status": "ok", "model": scorer.model_name}
 
 
-@app.post("/predict", response_model=PredictionOut)
+@app.post("/predict", response_model=CheckOut)
 def predict(txn: TransactionIn):
-    return scorer.score(txn.model_dump())
+    data = txn.model_dump()
+    result = scorer.score(data)
+    try:
+        history.save(data, result)
+        saved = True
+    except (sqlite3.Error, OSError):
+        # The score is still useful; "saved": false says the record is missing.
+        logging.getLogger("uvicorn.error").exception("Could not save the check to history")
+        saved = False
+    return {**result, "saved": saved}
+
+
+@app.get("/history", response_model=HistoryOut)
+def get_history(limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0, le=10**9)):
+    return history.page(limit, offset)
+
+
+@app.delete("/history")
+def delete_history():
+    return {"deleted": history.clear()}

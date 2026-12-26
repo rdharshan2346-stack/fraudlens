@@ -7,6 +7,7 @@ import finalCsv from '../../results/final.csv?raw'
 
 export const PREDICT_TIMEOUT_MS = 10_000
 const HEALTH_TIMEOUT_MS = 5_000
+export const HISTORY_PAGE = 50
 
 const NOT_RUNNING = 'The fraud API is not running. Start it (start.bat in the project folder), then try again.'
 const UNREADABLE = 'The API sent a reply this app could not read.'
@@ -83,23 +84,18 @@ export async function getLimitations() {
     .filter(Boolean)
 }
 
-// Checks made in this browser tab. The key is versioned so that entries saved by
-// the earlier sample-data build never appear.
-const HISTORY_KEY = 'fraud-desk-history-v2'
-
-export function loadHistory() {
-  try {
-    sessionStorage.removeItem('fraud-desk-history')
-    return JSON.parse(sessionStorage.getItem(HISTORY_KEY)) ?? []
-  } catch {
-    return []
-  }
+// Saved checks, newest first.
+export function getHistory(offset = 0) {
+  return request(`/history?limit=${HISTORY_PAGE}&offset=${offset}`, {
+    timeoutMs: HEALTH_TIMEOUT_MS,
+    isValid: (b) => Array.isArray(b.items),
+  })
 }
 
-export function saveHistory(entries) {
-  try {
-    sessionStorage.setItem(HISTORY_KEY, JSON.stringify(entries))
-  } catch {
-    // Storage can be blocked; history then lasts until the page is reloaded.
-  }
+export function clearHistory() {
+  return request('/history', {
+    method: 'DELETE',
+    timeoutMs: HEALTH_TIMEOUT_MS,
+    isValid: (b) => typeof b.deleted === 'number',
+  })
 }

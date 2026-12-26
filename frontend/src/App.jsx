@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import { loadHistory, saveHistory } from './api.js'
 import AboutScreen from './screens/AboutScreen.jsx'
 import CheckScreen from './screens/CheckScreen.jsx'
 import HistoryScreen from './screens/HistoryScreen.jsx'
@@ -14,7 +13,7 @@ const TABS = [
 
 const currentTab = () => TABS.find(([id]) => `#${id}` === window.location.hash)?.[0] ?? 'check'
 
-function Tabs({ tab, count, className, label }) {
+function Tabs({ tab, className, label }) {
   return (
     <nav aria-label={label} className={className}>
       {TABS.map(([id, name]) => (
@@ -27,7 +26,6 @@ function Tabs({ tab, count, className, label }) {
           }`}
         >
           {name}
-          {id === 'history' && count > 0 && <span className="ml-1.5 text-xs tabular-nums">({count})</span>}
         </a>
       ))}
     </nav>
@@ -36,7 +34,6 @@ function Tabs({ tab, count, className, label }) {
 
 export default function App() {
   const [tab, setTab] = useState(currentTab)
-  const [history, setHistory] = useState(loadHistory)
 
   useEffect(() => {
     const onHash = () => {
@@ -47,11 +44,6 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
 
-  useEffect(() => saveHistory(history), [history])
-
-  const addCheck = (txn, result) =>
-    setHistory((h) => [{ id: `${Date.now()}-${h.length}`, at: Date.now(), txn, result }, ...h])
-
   return (
     <div className="min-h-dvh pb-20 md:pb-0">
       <header className="sticky top-0 z-10 border-b border-ash-700 bg-ink">
@@ -60,21 +52,21 @@ export default function App() {
             <img src="/favicon.svg" alt="" className="size-8" />
             <span className="font-serif text-2xl font-semibold tracking-wide whitespace-nowrap">Fraud Desk</span>
           </a>
-          <Tabs tab={tab} count={history.length} label="Main" className="hidden self-stretch md:flex md:items-stretch md:[&>a]:flex md:[&>a]:items-center" />
+          <Tabs tab={tab} label="Main" className="hidden self-stretch md:flex md:items-stretch md:[&>a]:flex md:[&>a]:items-center" />
         </div>
       </header>
 
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-10">
         {/* kept mounted so the form and result survive switching tabs */}
         <div hidden={tab !== 'check'}>
-          <CheckScreen onChecked={addCheck} />
+          <CheckScreen />
         </div>
-        {tab === 'history' && <HistoryScreen entries={history} onClear={() => setHistory([])} />}
+        {tab === 'history' && <HistoryScreen />}
         {tab === 'results' && <ResultsScreen />}
         {tab === 'about' && <AboutScreen />}
       </main>
 
-      <Tabs tab={tab} count={history.length} label="Main, bottom" className="fixed inset-x-0 bottom-0 z-10 flex border-t border-ash-700 bg-ash-900 pb-[env(safe-area-inset-bottom)] md:hidden" />
+      <Tabs tab={tab} label="Main, bottom" className="fixed inset-x-0 bottom-0 z-10 flex border-t border-ash-700 bg-ash-900 pb-[env(safe-area-inset-bottom)] md:hidden" />
     </div>
   )
 }
