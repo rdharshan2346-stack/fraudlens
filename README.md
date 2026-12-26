@@ -18,6 +18,8 @@ CSV (`src/data.py`), which preserves the original fraud rate.
 - **`src/train.py`** — trains and compares logistic regression (class weights), random forest
   (SMOTE) and XGBoost (`scale_pos_weight`); saves metrics, PR-curve and confusion-matrix plots, and
   the best model.
+- **`src/history.py`** — past-only history/graph features on the full log, then a 20% sample.
+- **`src/final.py`** — three feature sets, three models, time split and 5-fold CV.
 - **`src/explain.py`** — SHAP summary/bar plots for the best model.
 - **`src/scoring.py`** — shared fraud-scoring logic (feature building + prediction + SHAP reasons)
   used by both the API and the dashboard.
@@ -31,7 +33,12 @@ CSV (`src/data.py`), which preserves the original fraud rate.
 # 1. Install dependencies (already done in .venv/ in this repo)
 pip install -r requirements.txt
 
-# 2. Train and compare models (writes results/ and models/best_model.joblib)
+# 2. Evaluation in the Results section (never touches the API's model)
+python -m src.history                     # builds data/sample.pkl from the full CSV
+python -m src.final --set C --model xgboost   # repeat for sets A/B/C and each model
+python -m src.final --collect             # needs all nine runs; writes results/final.csv
+
+# 2b. Rebuild the API's model. This OVERWRITES models/best_model.joblib
 python -m src.train
 
 # 3. Generate SHAP explainability plots
@@ -52,67 +59,102 @@ streamlit run app.py
 
 ## Results
 
-Trained on an 80/20 stratified split of the 20% sample. Split sizes: **1,018,019 train / 254,505
-test rows; the test set holds 329 frauds (0.129%, same rate as train)**. SMOTE lives inside an
-imbalanced-learn pipeline (so it only resamples during `fit`) and class weights only affect fitting;
-the test split is never resampled, reweighted, or used to pick thresholds. Ranked by PR-AUC (the
-right metric at ~0.13% fraud, not accuracy or ROC-AUC):
+### Which number to believe
 
-| model | precision | recall | f1 | pr_auc |
-|---|---|---|---|---|
-| **random_forest** (SMOTE) | 1.000 | 0.994 | 0.997 | **0.9967** |
-| xgboost (`scale_pos_weight`) | 1.000 | 0.994 | 0.997 | 0.9944 |
-| logistic_regression (scaled, class weights, tuned threshold) | 0.766 | 0.906 | 0.830 | 0.8957 |
+PaySim cancels transactions it detects as fraud, so `oldbalanceOrg`, `newbalanceOrig`,
+`oldbalanceDest`, `newbalanceDest` and anything derived from them can give the label away. Only
+**set C** avoids them.
 
-The random forest is the saved `models/best_model.joblib`. Full numbers:
-[`results/model_comparison.csv`](results/model_comparison.csv).
+| set | features |
+|---|---|
+| A | everything |
+| B | A without the calculated `errorBalanceOrig`, `errorBalanceDest`, `accountEmptied` (raw balances stay) |
+| C | **no balance information**: amount, type, hour of day, merchant flag, account history |
 
-**Logistic regression baseline.** The first version flagged nearly everything (precision 0.003).
-It now uses a signed-log1p transform + `StandardScaler`, class weights (no SMOTE), and the
-F1-maximising threshold chosen on a stratified validation split of the *training* data. It also
-drops the graph features: those are computed in-sample for training rows but out-of-sample for test
-rows, a shift that made the linear model flag ~19% of test rows (the tree models are unaffected).
+**Set C is weak.** The best set C model (XGBoost) catches 228 of 858 frauds (27%) in the latest
+period, with 57 false alarms (80% precision).
 
-### Ablation: without the balance features
+### Method
 
-`errorBalanceOrig`, `errorBalanceDest` and `accountEmptied` encode PaySim's balance-conservation
-invariant. Retraining without them (no other feature is derived from them), same split
-([`results/ablation.csv`](results/ablation.csv)):
+- **History features** (`src/history.py`): for sender and receiver, past count, past total amount,
+  hours since last transaction and distinct past counterparties, plus past count of the same
+  sender-receiver pair. Computed on all 6.36M rows from strictly earlier `step`s, then sampled
+  (stratified 20%). Checked against a brute-force version (`python -m src.check_history`).
+- **Time split:** train on steps 1-282 (769,576 rows, 627 frauds), validate on 283-355 (252,475
+  rows, 158 frauds), test on 356-743 (250,473 rows, 858 frauds).
+- SMOTE (random forest) and scaling are fit on training data only. Thresholds maximise F1 on
+  validation data. The best set C model was chosen by validation PR-AUC.
+- **5-fold CV** covers the train + validation periods only (the test period stays untouched). Each
+  fold picks its threshold on a slice of its own training part.
+- `hour_of_day` replaces raw `step`, which a time split would push outside its training range.
+- Hyperparameters are fixed, not tuned. Random forest: 100 trees, `min_samples_leaf=5`.
 
-| scenario | model | precision | recall | f1 | pr_auc |
+### Time-split results (test = latest period)
+
+| set | model | val PR-AUC | test PR-AUC | precision | recall | F1 | TP | FP | FN | TN |
+|---|---|---|---|---|---|---|---|---|---|---|
+| A | logistic regression | 0.991 | 0.988 | 0.994 | 0.830 | 0.905 | 712 | 4 | 146 | 249,611 |
+| A | random forest | 1.000 | 1.000 | 1.000 | 0.991 | 0.995 | 850 | 0 | 8 | 249,615 |
+| A | XGBoost | 1.000 | 1.000 | 1.000 | 0.988 | 0.994 | 848 | 0 | 10 | 249,615 |
+| B | logistic regression | 0.610 | 0.769 | 0.976 | 0.417 | 0.585 | 358 | 9 | 500 | 249,606 |
+| B | random forest | 0.908 | 0.917 | 0.961 | 0.776 | 0.859 | 666 | 27 | 192 | 249,588 |
+| B | XGBoost | 0.941 | 0.937 | 0.996 | 0.773 | 0.870 | 663 | 3 | 195 | 249,612 |
+| C | logistic regression | 0.058 | 0.124 | 0.198 | 0.216 | 0.206 | 185 | 751 | 673 | 248,864 |
+| C | random forest | 0.269 | 0.371 | 0.793 | 0.112 | 0.196 | 96 | 25 | 762 | 249,590 |
+| C | XGBoost | 0.277 | 0.457 | 0.800 | 0.266 | 0.399 | 228 | 57 | 630 | 249,558 |
+
+### 5-fold cross-validation (mean ± std)
+
+| set | model | PR-AUC | precision | recall | F1 |
 |---|---|---|---|---|---|
-| full | random_forest | 1.000 | 0.994 | 0.997 | 0.9967 |
-| full | xgboost | 1.000 | 0.994 | 0.997 | 0.9944 |
-| full | logistic_regression | 0.766 | 0.906 | 0.830 | 0.8957 |
-| no balance features | random_forest | 0.674 | 0.924 | 0.779 | 0.9267 |
-| no balance features | xgboost | 0.496 | 0.967 | 0.656 | 0.9490 |
-| no balance features | logistic_regression | 0.725 | 0.456 | 0.560 | 0.5279 |
-| no balance + graph features | random_forest | 0.706 | 0.897 | 0.790 | 0.9269 |
-| no balance + graph features | xgboost | 0.478 | 0.967 | 0.640 | 0.9485 |
-| no balance + graph features | logistic_regression | 0.725 | 0.456 | 0.560 | 0.5279 |
+| A | logistic regression | 0.804 ± 0.159 | 0.906 ± 0.044 | 0.690 ± 0.240 | 0.769 ± 0.166 |
+| A | random forest | 0.995 ± 0.006 | 0.996 ± 0.004 | 0.980 ± 0.011 | 0.988 ± 0.004 |
+| A | XGBoost | 0.995 ± 0.006 | 1.000 ± 0.000 | 0.987 ± 0.013 | 0.994 ± 0.006 |
+| B | logistic regression | 0.469 ± 0.057 | 0.625 ± 0.138 | 0.363 ± 0.077 | 0.447 ± 0.045 |
+| B | random forest | 0.854 ± 0.035 | 0.946 ± 0.033 | 0.750 ± 0.039 | 0.836 ± 0.032 |
+| B | XGBoost | 0.871 ± 0.038 | 0.933 ± 0.020 | 0.773 ± 0.053 | 0.845 ± 0.037 |
+| C | logistic regression | 0.047 ± 0.019 | 0.131 ± 0.041 | 0.087 ± 0.012 | 0.103 ± 0.018 |
+| C | random forest | 0.236 ± 0.051 | 0.439 ± 0.112 | 0.246 ± 0.045 | 0.314 ± 0.062 |
+| C | XGBoost | 0.358 ± 0.063 | 0.518 ± 0.037 | 0.359 ± 0.082 | 0.418 ± 0.053 |
 
-Removing the balance features costs random forest ~0.07 PR-AUC and drops precision from 1.00 to
-~0.67 (XGBoost: ~0.05 PR-AUC; LR: ~0.37). Adding graph features back changes PR-AUC by +0.0002
-(random forest), -0.0005 (XGBoost) and 0 (LR, which ignores them): effectively nothing.
+CV shuffles rows across time, and the test period has about 5x the validation fraud rate (0.34% vs
+0.06%), so CV, validation and test numbers are not directly comparable. PR-AUC and precision both
+rise with the fraud rate. Confusion counts for every row are in
+[`results/final.csv`](results/final.csv).
 
-### Serving latency
+### What set C relies on
 
-`POST /predict` (random forest + top-3 SHAP), 1000 sequential HTTP requests to a local uvicorn
-server after 20 warm-up calls: **mean 38.3 ms, p95 39.7 ms** (p50 38.2 ms, max 103 ms). Single
-process, one request at a time; most of the time is the per-request SHAP computation.
+Share of mean |SHAP| on validation data: CASH_OUT type 20%, merchant flag 19%, amount 17%, receiver
+past count 9%, CASH_IN type 9%, hour of day 8%, receiver past amount 8%. Sender history is nearly
+useless: only 0.15% of rows have a sender seen before (receivers: 56%).
+
+### Serving
+
+The API still serves the **earlier random forest**, which uses post-transaction balances and was
+trained on a random split (`python -m src.train`; numbers in
+[`results/model_comparison.csv`](results/model_comparison.csv) and
+[`results/ablation.csv`](results/ablation.csv), both superseded by the tables above). The best set C
+model is saved separately as `models/best_model_setC.joblib` (with its threshold) and is not used
+by the API yet.
+
+Latency of the current API, `POST /predict`, 1000 sequential local requests after 20 warm-up calls:
+**mean 38.3 ms, p95 39.7 ms**. Model prediction is the larger part (about 27 ms for one row, against
+5 ms for SHAP).
 
 ### Limitations
 
-- **PaySim is synthetic.** Fraud patterns come from the simulator's rules, not real criminals, so
-  these scores say little about real-world performance.
-- **Balance features can leak the label.** The ~0.997 F1 comes largely from the simulator's
-  balance bookkeeping that fraudulent transactions break. A real system would not see a clean
-  invariant like that, and the ablation shows the honest, harder-signal numbers are far lower
-  (PR-AUC ~0.93-0.95, precision 0.5-0.7).
-- Results come from a single split of a 20% sample (329 test frauds), with no confidence
-  intervals; small differences (e.g. between the two tree models) are not significant.
-- Graph features are fit on the training split only and fall back to "unseen account" defaults at
-  inference time.
+- **PaySim is synthetic.** These scores say little about performance on real payments.
+- **Balance features leak.** Sets A and B (and the model the API serves) look far better than
+  anything achievable without balances. Do not quote them as real-world performance.
+- **Simulator timing artifact.** In training data the fraud rate is 10% between 02:00 and 06:00 and
+  0.05% between 10:00 and 18:00, because legitimate volume drops while fraud does not. Set C
+  benefits from this through `hour_of_day`.
+- **One time split.** Only 158 validation frauds; XGBoost and random forest are effectively tied
+  there (0.277 vs 0.269), though XGBoost is ahead in CV (0.358 vs 0.237).
+- **History is not available at serving time.** Using set C live needs a store of each account's
+  past transactions. The API currently fills graph features with "unseen account" values.
+- The probabilities are not calibrated (XGBoost's set C threshold is 0.997), so they are scores, not
+  real fraud probabilities.
 
 ### EDA key findings (`explore.ipynb`)
 
@@ -126,10 +168,8 @@ process, one request at a time; most of the time is the per-request SHAP computa
 
 - `isFlaggedFraud` is excluded from the feature set: it's the simulator's own rule-based fraud flag,
   so using it as a feature would be label leakage.
-- Graph features (`senderDegree`, `receiverDegree`, `repeatLinkCount`) carry negligible SHAP weight —
-  PaySim mints near-unique account IDs per transaction, so repeat-pair/degree structure barely
-  appears in this dataset. The code is kept since it's a legitimate feature class for datasets with
-  real repeat-player structure.
+- The older graph features (`src/graph_features.py`, used by the API model) carry negligible SHAP
+  weight. `src/history.py` replaces them for the evaluation above.
 - At API/dashboard inference time there's no historical graph for a single transaction, so graph
   features fall back to the same "unseen account" defaults used for test-time accounts the training
   graph never saw.
