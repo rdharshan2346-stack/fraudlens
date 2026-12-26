@@ -60,7 +60,8 @@ class PredictionOut(BaseModel):
 
 
 class CheckOut(PredictionOut):
-    saved: bool = Field(..., description="False if the check could not be written to history")
+    saved: bool = Field(..., description="False if the check was not written to history")
+    demo: bool = Field(False, description="True in demo mode, where the server saves nothing")
 
 
 class ScoredRow(BaseModel):

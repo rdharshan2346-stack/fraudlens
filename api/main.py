@@ -8,16 +8,19 @@ the model that never sees balances (src/scoring_c.py). Every check is saved
 (api/history.py); GET and DELETE /history read and clear them. POST /upload
 scores a CSV file with the first model only (api/batch.py); uploaded rows are
 not added to history.
+
+With FRAUD_DEMO=1 (api/demo.py) nothing is saved, /history is closed, uploads are
+smaller and requests are rate limited.
 """
 import logging
 import sqlite3
 
-from fastapi import FastAPI, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 
-from api import batch, history
+from api import batch, demo, history
 from api.schemas import CheckOut, HistoryOut, TransactionIn, UploadOut
 from src.scoring import FraudScorer
 from src.scoring_c import NoBalanceScorer, store_path
@@ -42,9 +45,22 @@ def score_without_balances(data: dict) -> dict:
         log.exception("Could not score without balances")
         return {"no_balances": None, "no_balances_error": NOT_BUILT}
 
+app.add_middleware(demo.DemoGuard)  # does nothing unless FRAUD_DEMO=1
 # Without this, a website could point its own domain at 127.0.0.1 ("DNS rebinding")
 # and read the history from the visitor's browser. There is still no login: see README.
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=demo.allowed_hosts())
+
+
+def upload_limits() -> tuple[int, int]:
+    """(rows, bytes) a CSV may have."""
+    if demo.enabled():
+        return demo.UPLOAD_MAX_ROWS, demo.UPLOAD_MAX_BYTES
+    return batch.MAX_ROWS, batch.MAX_BYTES
+
+
+def server_history():
+    if demo.enabled():
+        raise HTTPException(403, "The demo keeps no history on the server. Your checks stay in your browser.")
 
 
 @app.exception_handler(RequestValidationError)
@@ -58,13 +74,17 @@ async def invalid_request(request: Request, exc: RequestValidationError):
 @app.get("/health")
 def health():
     ready = scorer_c is not None and store_path().is_file()
-    return {"status": "ok", "model": scorer.model_name, "no_balances_ready": ready}
+    rows, size = upload_limits()
+    return {"status": "ok", "model": scorer.model_name, "no_balances_ready": ready,
+            "demo": demo.enabled(), "upload_max_rows": rows, "upload_max_bytes": size}
 
 
 @app.post("/predict", response_model=CheckOut)
 def predict(txn: TransactionIn):
     data = txn.model_dump()
     result = {**scorer.score(data), **score_without_balances(data)}
+    if demo.enabled():
+        return {**result, "saved": False, "demo": True}
     try:
         history.save(data, result)
         saved = True
@@ -77,20 +97,22 @@ def predict(txn: TransactionIn):
 
 @app.post("/upload", response_model=UploadOut)
 def upload(file: UploadFile):
-    data = file.file.read(batch.MAX_BYTES + 1)
-    if len(data) > batch.MAX_BYTES:
-        raise HTTPException(413, f"The file is larger than {batch.MAX_BYTES // (1024 * 1024)} MB.")
+    max_rows, max_bytes = upload_limits()
+    data = file.file.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        size = f"{max_bytes // (1024 * 1024)} MB" if max_bytes >= 1024 * 1024 else f"{max_bytes // 1024} KB"
+        raise HTTPException(413, f"The file is larger than {size}.")
     try:
-        return batch.score_file(scorer, data)
+        return batch.score_file(scorer, data, max_rows)
     except batch.FileError as error:
         raise HTTPException(422, str(error)) from None
 
 
-@app.get("/history", response_model=HistoryOut)
+@app.get("/history", response_model=HistoryOut, dependencies=[Depends(server_history)])
 def get_history(limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0, le=10**9)):
     return history.page(limit, offset)
 
 
-@app.delete("/history")
+@app.delete("/history", dependencies=[Depends(server_history)])
 def delete_history():
     return {"deleted": history.clear()}

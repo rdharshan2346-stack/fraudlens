@@ -28,7 +28,7 @@ def _fields(line: str) -> list[str]:
     return next(csv.reader([line]), [])
 
 
-def parse(data: bytes):
+def parse(data: bytes, max_rows: int = MAX_ROWS):
     """Returns (good, bad): [(line, transaction dict)], [(line, raw dict, message)]."""
     try:
         text = data.decode("utf-8-sig")
@@ -52,8 +52,8 @@ def parse(data: bytes):
         if not line.strip(" ,\t"):
             continue  # blank, or the empty rows spreadsheets leave behind
         rows += 1
-        if rows > MAX_ROWS:
-            raise FileError(f"The file has more than {MAX_ROWS:,} rows. Split it and upload the parts.")
+        if rows > max_rows:
+            raise FileError(f"The file has more than {max_rows:,} rows. Split it and upload the parts.")
         try:
             values = _fields(line)
         except csv.Error as error:
@@ -114,8 +114,8 @@ def results_csv(scored: list[dict], bad) -> str:
     return out.getvalue()
 
 
-def score_file(scorer, data: bytes) -> dict:
-    good, bad = parse(data)
+def score_file(scorer, data: bytes, max_rows: int = MAX_ROWS) -> dict:
+    good, bad = parse(data, max_rows)
     values = scorer.model.predict_proba(feature_matrix(scorer, [t for _, t in good]))[:, 1] if good else []
     scored = [
         {"line": line, "transaction": t, "fraud_probability": float(p), "risk_label": scorer.risk_label_for(float(p))}

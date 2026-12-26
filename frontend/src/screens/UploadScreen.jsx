@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
-import { UPLOAD_MAX_BYTES, UPLOAD_MAX_ROWS, uploadCsv } from '../api.js'
-import { ErrorState, Loading, ModelTag, PageTitle, RiskLabel, WITH_BALANCES } from '../components/ui.jsx'
+import { getUploadLimits, UPLOAD_MAX_BYTES, UPLOAD_MAX_ROWS, uploadCsv } from '../api.js'
+import { ErrorState, Loading, ModelTag, PageTitle, RiskLabel, useData, WITH_BALANCES } from '../components/ui.jsx'
 import { money, riskScore, typeLabel } from '../format.js'
 import { SAMPLE_FRAUD, SAMPLE_NORMAL } from '../samples.js'
 
@@ -74,11 +74,14 @@ export default function UploadScreen() {
   const [file, setFile] = useState(null)
   const [state, setState] = useState({ status: 'idle' })
   const request = useRef(0)
+  // the server's own limits (smaller in the demo); the usual ones until it answers
+  const limits = useData(getUploadLimits).data ?? { rows: UPLOAD_MAX_ROWS, bytes: UPLOAD_MAX_BYTES }
 
   const send = async (chosen) => {
     const id = ++request.current
-    if (chosen.size > UPLOAD_MAX_BYTES) {
-      setState({ status: 'error', message: `The file is larger than ${UPLOAD_MAX_BYTES / 1024 / 1024} MB.` })
+    if (chosen.size > limits.bytes) {
+      const size = limits.bytes >= 1024 * 1024 ? `${limits.bytes / 1024 / 1024} MB` : `${limits.bytes / 1024} KB`
+      setState({ status: 'error', message: `The file is larger than ${size}.` })
       return
     }
     setState({ status: 'loading' })
@@ -103,7 +106,7 @@ export default function UploadScreen() {
   return (
     <>
       <PageTitle eyebrow="Batch screening" title="Upload a file">
-        Score up to {UPLOAD_MAX_ROWS.toLocaleString('en-US')} transactions from a CSV in PaySim column format. Uploaded rows
+        Score up to {limits.rows.toLocaleString('en-US')} transactions from a CSV in PaySim column format. Uploaded rows
         are not added to History.
       </PageTitle>
       <p className="-mt-3 mb-6 flex flex-wrap items-center gap-3 text-sm text-ash-400">

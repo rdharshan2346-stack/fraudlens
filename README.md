@@ -39,6 +39,10 @@ calibration: [`docs/evaluation.md`](docs/evaluation.md).
   about five times as frequent as in validation.
 - **Account history is only the PaySim log.** A made-up account has none, checks made in the app are
   not added, and a real system would need a store that is updated as payments arrive.
+- **The demo's smaller history store is not quite the full one.** It drops merchants paid once and
+  senders who sent once. In 5,000 new payments of each kind, only payments to a merchant already in
+  the log scored differently: nearly all of them, by at most 0.04 points out of 100, with no change
+  of flag. The count of a sender's earlier payments shown on screen can also be one lower.
 - **Simulator timing artifact.** In training data the fraud rate is 10% between 02:00 and 06:00 and
   0.05% between 10:00 and 18:00, because legitimate volume drops while fraud does not. The
   no-balance model benefits from this through `hour_of_day`.
@@ -120,6 +124,38 @@ never loads test rows. To redo the choice itself, run `python -m src.model_c tun
 train and validation only) and then `python -m src.model_c final`, which evaluates the test period
 once and refuses to run again while `results/model_c_test.csv` exists.
 
+## Public demo mode
+
+For a copy that strangers can use. It is **off by default**; the local app is not affected. Nothing is
+deployed yet.
+
+```powershell
+cd frontend; npm install; npm run build; cd ..
+python -m src.slim_store                    # data/account_history_small.db, 186 MB instead of 556 MB
+$env:FRAUD_DEMO = "1"
+$env:FRAUD_ACCOUNT_DB = "data/account_history_small.db"
+uvicorn api.site:app --port 8010            # then open http://127.0.0.1:8010
+```
+
+Those `$env:` settings last as long as the window, so close it afterwards, or `start.bat` run from it
+will start in demo mode too.
+
+In demo mode:
+
+- the server saves no checks, and `GET` and `DELETE /history` answer 403;
+- each visitor's history is kept in their own browser;
+- uploads are limited to 1,000 rows and 512 KB;
+- each visitor gets 30 checks and 3 uploads a minute, and everybody together 120 and 10.
+
+`api.site` serves the built web app and the API together, and refuses to start unless
+`FRAUD_DEMO=1`. On a host, also set `FRAUD_ALLOWED_HOSTS` to the public host name, and
+`FRAUD_PROXY_HOPS` to the number of proxies in front, or every visitor shares one limit.
+The limits are kept in memory, for one server process.
+
+The smaller store keeps every person who was ever paid. It gives the same features for every row of
+the PaySim log; `python -m src.compare_stores` compares scores on new payments and writes
+[`results/store_comparison.csv`](results/store_comparison.csv).
+
 ## API
 
 | endpoint | what it does |
@@ -147,7 +183,7 @@ once and refuses to run again while `results/model_c_test.csv` exists.
   are scored by the model that **uses balances** only.
 - **Access:** there is **no login**. The API listens on 127.0.0.1 and accepts only that host name.
   If you expose the frontend with `npm run dev -- --host`, anyone on your network can read and
-  delete the history.
+  delete the history. For anything public, use demo mode (above).
 
 ## Project layout
 
@@ -157,7 +193,8 @@ once and refuses to run again while `results/model_c_test.csv` exists.
 | `src/history.py`, `final.py` | the first evaluation round: three feature sets, three models |
 | `src/account_features.py`, `model_c.py`, `scoring_c.py` | the no-balance model, from features to serving |
 | `src/scoring.py`, `explain.py` | scoring with SHAP reasons, and SHAP plots |
-| `api/` | FastAPI service: scoring, history, CSV upload |
+| `src/slim_store.py`, `compare_stores.py` | the demo's smaller history store and its check |
+| `api/` | FastAPI service: scoring, history, CSV upload, demo mode |
 | `frontend/` | React app ([its README](frontend/README.md)) |
 | `app.py` | a smaller Streamlit dashboard (`streamlit run app.py`, balance model only) |
 | `explore.ipynb` | exploratory analysis |

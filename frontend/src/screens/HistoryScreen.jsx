@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { clearHistory, getHistory } from '../api.js'
-import { ErrorState, Loading, PageTitle, Reasons, RiskLabel, WITH_BALANCES, WITHOUT_BALANCES } from '../components/ui.jsx'
+import { clearHistory, getHistory, isDemo } from '../api.js'
+import { ErrorState, Loading, PageTitle, Reasons, RiskLabel, useData, WITH_BALANCES, WITHOUT_BALANCES } from '../components/ui.jsx'
 import { money, riskScore, typeLabel } from '../format.js'
 
 function Score({ tag, value, label }) {
@@ -68,6 +68,7 @@ export default function HistoryScreen() {
   const [busy, setBusy] = useState(true)
   const [failure, setFailure] = useState(null) // { message, retry }
   const [confirming, setConfirming] = useState(false)
+  const demo = useData(isDemo)
 
   const load = useCallback(async (offset = 0) => {
     setBusy(true)
@@ -109,7 +110,9 @@ export default function HistoryScreen() {
   return (
     <>
       <PageTitle eyebrow="Saved checks" title="History">
-        Every single check is saved on the computer running the API until you clear it.
+        {demo.data
+          ? 'This is a demo: your checks are saved in this browser only, until you clear them.'
+          : 'Every single check is saved on the computer running the API until you clear it.'}
       </PageTitle>
 
       {failure && (

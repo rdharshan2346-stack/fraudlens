@@ -1,6 +1,7 @@
 // The only file that fetches or stores data.
 //
 // /api/... is proxied to the FastAPI service on 127.0.0.1:8000 (see vite.config.js).
+// In demo mode the server saves nothing, so history is kept in this browser instead.
 // Results and limitations are read from files in this repo.
 import readme from '../../README.md?raw'
 import finalCsv from '../../results/final.csv?raw'
@@ -15,7 +16,13 @@ const UPLOAD_TIMEOUT_MS = 120_000
 export const UPLOAD_MAX_BYTES = 5 * 1024 * 1024
 export const UPLOAD_MAX_ROWS = 10_000
 
-const NOT_RUNNING = 'The fraud API is not running. Start it (start.bat in the project folder), then try again.'
+const LOCAL_KEY = 'fraud-desk-history'
+const LOCAL_LIMIT = 200
+
+// A built copy is served by the API itself, so there is nothing for the visitor to start.
+const NOT_RUNNING = import.meta.env.PROD
+  ? 'The server did not respond. Wait a minute, then try again.'
+  : 'The fraud API is not running. Start it (start.bat in the project folder), then try again.'
 const UNREADABLE = 'The API sent a reply this app could not read.'
 
 export class ApiError extends Error {}
@@ -50,7 +57,7 @@ async function request(path, { timeoutMs, isValid, ...options }) {
 
   // The proxy answers 502 (503/504 behind other servers) when it cannot reach FastAPI.
   if ([502, 503, 504].includes(response.status)) throw new ApiError(NOT_RUNNING)
-  if (response.status === 422 || response.status === 413) throw new ApiError(rejectedMessage(body))
+  if ([413, 422, 429].includes(response.status)) throw new ApiError(rejectedMessage(body))
   if (!response.ok) {
     throw new ApiError(`The API hit an error (status ${response.status}) and could not answer. Check its window for details.`)
   }
@@ -62,14 +69,46 @@ export function getHealth() {
   return request('/health', { timeoutMs: HEALTH_TIMEOUT_MS, isValid: (b) => b.status === 'ok' })
 }
 
-export function predict(txn) {
-  return request('/predict', {
+export async function predict(txn) {
+  const result = await request('/predict', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(txn),
     timeoutMs: PREDICT_TIMEOUT_MS,
     isValid: (b) => typeof b.fraud_probability === 'number' && Array.isArray(b.top_features),
   })
+  // "saved" then means saved in this browser
+  if (result.demo) result.saved = keepLocal(result, txn)
+  return result
+}
+
+function readLocal() {
+  try {
+    const items = JSON.parse(localStorage.getItem(LOCAL_KEY))
+    return Array.isArray(items) ? items : []
+  } catch {
+    return [] // storage switched off, or not ours
+  }
+}
+
+function keepLocal(result, txn) {
+  const now = new Date()
+  const item = { ...result, id: `${now.getTime()}-${Math.random()}`, created_at: now.toISOString(), transaction: txn }
+  try {
+    localStorage.setItem(LOCAL_KEY, JSON.stringify([item, ...readLocal()].slice(0, LOCAL_LIMIT)))
+    return true
+  } catch {
+    return false
+  }
+}
+
+export async function isDemo() {
+  return (await getHealth()).demo === true
+}
+
+export async function getUploadLimits() {
+  const health = await getHealth()
+  return { rows: health.upload_max_rows ?? UPLOAD_MAX_ROWS, bytes: health.upload_max_bytes ?? UPLOAD_MAX_BYTES }
 }
 
 // CSV text -> one object per row, numbers parsed. Quoted fields may contain commas.
@@ -116,14 +155,23 @@ export function uploadCsv(file) {
 }
 
 // Saved checks, newest first.
-export function getHistory(offset = 0) {
+export async function getHistory(offset = 0) {
+  if (await isDemo()) {
+    const items = readLocal()
+    return { total: items.length, items: items.slice(offset, offset + HISTORY_PAGE) }
+  }
   return request(`/history?limit=${HISTORY_PAGE}&offset=${offset}`, {
     timeoutMs: HEALTH_TIMEOUT_MS,
     isValid: (b) => Array.isArray(b.items),
   })
 }
 
-export function clearHistory() {
+export async function clearHistory() {
+  if (await isDemo()) {
+    const deleted = readLocal().length
+    localStorage.removeItem(LOCAL_KEY)
+    return { deleted }
+  }
   return request('/history', {
     method: 'DELETE',
     timeoutMs: HEALTH_TIMEOUT_MS,

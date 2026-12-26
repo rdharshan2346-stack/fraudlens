@@ -28,6 +28,8 @@ npm run dev        # http://localhost:5173
 - **History** shows the checks saved by the API, with both scores, so it survives a browser restart.
 - **Upload** scores a PaySim-format CSV with the model that uses balances and lets you download the
   results.
+- In demo mode (root README, "Public demo mode") History is kept in the browser instead, and uploads
+  are smaller.
 - There is no login. With `npm run dev -- --host`, anyone on your network can use the app,
   including reading and clearing History.
 - The Results page is built from `../results/final.csv` and `../results/model_c_*.csv`, and the limitations on the About page from

@@ -1,4 +1,4 @@
-import { getLimitations } from '../api.js'
+import { getLimitations, isDemo } from '../api.js'
 import { ErrorState, Loading, PageTitle, useData } from '../components/ui.jsx'
 
 const STEPS = [
@@ -22,6 +22,7 @@ function Markdown({ text }) {
 
 export default function AboutScreen() {
   const { data, loading, error, retry } = useData(getLimitations)
+  const demo = useData(isDemo)
 
   return (
     <>
@@ -42,7 +43,8 @@ export default function AboutScreen() {
           ))}
         </ol>
         <p className="mt-4 text-sm leading-relaxed text-ash-400">
-          Scores and reasons come from the fraud API running on your computer. Balances give the answer away in this
+          Scores and reasons come from the fraud API {demo.data ? 'on this demo server' : 'running on your computer'}.
+          Balances give the answer away in this
           dataset, so the “uses balances” score flatters itself. The “no balances” model looks up what each account did
           earlier in the PaySim log, using only hours before the transaction; checks made here are never added to that
           record. It is the more honest score and still misses most fraud. Uploaded files are scored with balances only.
