@@ -21,9 +21,20 @@ CREATE TABLE IF NOT EXISTS checks (
     fraud_probability REAL NOT NULL,
     risk_label        TEXT NOT NULL,
     model_used        TEXT NOT NULL,
-    top_features      TEXT NOT NULL    -- JSON
+    top_features      TEXT NOT NULL,   -- JSON
+    no_balances       TEXT             -- JSON; NULL if that model did not score the check
 )
 """
+
+
+def _add_missing_column(conn):
+    """Databases made before the second model lack its column."""
+    if "no_balances" not in {column[1] for column in conn.execute("PRAGMA table_info(checks)")}:
+        try:
+            conn.execute("ALTER TABLE checks ADD COLUMN no_balances TEXT")
+        except sqlite3.OperationalError as error:
+            if "duplicate column" not in str(error):  # another request added it first
+                raise
 
 
 @contextmanager
@@ -36,6 +47,7 @@ def _connect():
         conn.row_factory = sqlite3.Row
         with conn:  # commits, or rolls back on an error
             conn.execute(SCHEMA)
+            _add_missing_column(conn)
             yield conn
     finally:
         conn.close()
@@ -44,8 +56,8 @@ def _connect():
 def save(txn: dict, result: dict) -> None:
     with _connect() as conn:
         conn.execute(
-            "INSERT INTO checks (created_at, txn, fraud_probability, risk_label, model_used, top_features) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO checks (created_at, txn, fraud_probability, risk_label, model_used, top_features, "
+            "no_balances) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (
                 datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
                 json.dumps(txn),
@@ -53,6 +65,7 @@ def save(txn: dict, result: dict) -> None:
                 result["risk_label"],
                 result["model_used"],
                 json.dumps(result["top_features"]),
+                json.dumps(result["no_balances"]) if result.get("no_balances") else None,
             ),
         )
 
@@ -71,6 +84,7 @@ def page(limit: int, offset: int) -> dict:
             "risk_label": r["risk_label"],
             "model_used": r["model_used"],
             "top_features": json.loads(r["top_features"]),
+            "no_balances": json.loads(r["no_balances"]) if r["no_balances"] else None,
         }
         for r in rows
     ]

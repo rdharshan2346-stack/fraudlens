@@ -32,11 +32,30 @@ class FeatureContribution(BaseModel):
     contribution: float
 
 
+class ValuedContribution(FeatureContribution):
+    value: float = Field(..., description="The feature's value for this transaction")
+
+
+class NoBalanceOut(BaseModel):
+    """The second model, which never sees balances."""
+
+    risk_score: float = Field(..., description="0-1, the model's threshold sits at 0.7. Not a probability")
+    risk_label: Literal["low", "high"]
+    model_used: str
+    top_features: list[ValuedContribution]
+    sender_history: int = Field(..., description="Earlier payments by the sender found in the PaySim log")
+    receiver_history: int
+
+
 class PredictionOut(BaseModel):
+    """fraud_probability and risk_label are the current model's, which uses balances."""
+
     fraud_probability: float
     risk_label: RiskLabel
     model_used: str
     top_features: list[FeatureContribution]
+    no_balances: NoBalanceOut | None = None
+    no_balances_error: str | None = None
 
 
 class CheckOut(PredictionOut):
