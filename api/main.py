@@ -12,6 +12,7 @@ import sqlite3
 
 from fastapi import FastAPI, HTTPException, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 
 from api import batch, history
@@ -20,6 +21,10 @@ from src.scoring import FraudScorer
 
 app = FastAPI(title="PaySim Fraud Detection API")
 scorer = FraudScorer()
+
+# Without this, a website could point its own domain at 127.0.0.1 ("DNS rebinding")
+# and read the history from the visitor's browser. There is still no login: see README.
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
 
 @app.exception_handler(RequestValidationError)
