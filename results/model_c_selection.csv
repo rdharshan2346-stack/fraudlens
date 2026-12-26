@@ -1,0 +1,5 @@
+model,val_pr_auc,val_precision,val_recall,val_f1,fold1_pr_auc,fold2_pr_auc,fold3_pr_auc,fold4_pr_auc,fold_mean,fold_std
+"old features, old settings",0.2768,0.7419,0.2911,0.4182,0.2949,0.2560,0.3579,0.2900,0.2997,0.0425
+"new features, old settings",0.3077,0.7385,0.3038,0.4305,0.2655,0.2896,0.3452,0.2907,0.2978,0.0337
+"new features, tuned settings",0.4113,0.8082,0.3734,0.5108,0.4033,0.3309,0.4132,0.4010,0.3871,0.0378
+"old features, tuned settings",0.4029,0.8056,0.3671,0.5043,0.3621,0.3371,0.4124,0.4066,0.3796,0.0361

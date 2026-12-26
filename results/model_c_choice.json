@@ -1,0 +1,14 @@
+{
+ "keep_new": true,
+ "params": {
+  "n_estimators": 600,
+  "max_depth": 10,
+  "learning_rate": 0.02,
+  "min_child_weight": 1,
+  "subsample": 1.0,
+  "colsample_bytree": 0.6,
+  "reg_lambda": 20,
+  "weight": "none"
+ },
+ "features": "new"
+}
