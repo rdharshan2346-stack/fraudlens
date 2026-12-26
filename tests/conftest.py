@@ -28,7 +28,7 @@ def real_database_is_untouched():
 @pytest.fixture(autouse=True)
 def local_mode(monkeypatch):
     """Tests run as a normal local install unless they switch demo mode on."""
-    for name in ("FRAUD_DEMO", "FRAUD_PROXY_HOPS", "FRAUD_ALLOWED_HOSTS"):
+    for name in ("FRAUD_DEMO", "FRAUD_PROXY_HOPS", "FRAUD_ALLOWED_HOSTS", "RENDER"):
         monkeypatch.delenv(name, raising=False)
 
 

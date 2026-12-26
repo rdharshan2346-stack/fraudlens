@@ -148,9 +148,9 @@ In demo mode:
 - each visitor gets 30 checks and 3 uploads a minute, and everybody together 120 and 10.
 
 `api.site` serves the built web app and the API together, and refuses to start unless
-`FRAUD_DEMO=1`. On a host, also set `FRAUD_ALLOWED_HOSTS` to the public host name (Render's is
-added for you), and `FRAUD_PROXY_HOPS` to the number of proxies in front, or every visitor shares
-one limit.
+`FRAUD_DEMO=1`. On Render the host name and the visitor's address are picked up for you. On
+another host, set `FRAUD_ALLOWED_HOSTS` to the public host name, and `FRAUD_PROXY_HOPS` to the
+number of proxies in front, or every visitor shares one limit.
 The limits are kept in memory, for one server process.
 
 The smaller store keeps every person who was ever paid. It gives the same features for every row of
@@ -169,12 +169,17 @@ against the checksums in [`deploy/assets.json`](deploy/assets.json), and builds 
 3. If the repository is private, make a fine-grained token that can only read its contents.
 4. In Render, choose **New > Blueprint**, connect the repository, give the token as `GITHUB_TOKEN`
    if asked, and deploy.
-5. Open the site once, check one transaction, and find `visitor check` in the logs. "counted as"
-   should be your own public address. If it is not, set `FRAUD_PROXY_HOPS` in `render.yaml` to the
-   position of your address in `X-Forwarded-For`, counting from the right.
+5. Open the site once, check one transaction, and find `visitor check` in the logs. It should say
+   `read from CF-Connecting-IP`, and "counted as" should be your own public address. An IPv6
+   address is counted as its /64, so only the first four groups will match.
 
 A push does not deploy; use **Manual Deploy**. The first three checks after each start write the
 caller's address to the server log, for step 5.
+
+Render puts Cloudflare in front of every service, and Cloudflare passes the caller's address in
+`CF-Connecting-IP`, which the app believes only when Render's `RENDER=true` is set. Without a
+usable value it counts the connection instead, so visitors share a limit and cannot fake their way
+past it.
 
 Tried on Linux limited to 512 MB and 0.1 CPU, on a laptop rather than on Render: the server answered
 about 17 s after starting, its memory peaked at 242 MB, and a single check took about 0.3 s. Render

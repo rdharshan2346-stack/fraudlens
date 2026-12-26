@@ -21,8 +21,6 @@ services:
         value: "1"
       - key: FRAUD_ACCOUNT_DB
         value: data/account_history_small.db
-      - key: FRAUD_PROXY_HOPS # check against the log after the first deploy
-        value: "1"
       - key: OMP_NUM_THREADS
         value: "1"
       - key: OPENBLAS_NUM_THREADS

@@ -49,6 +49,16 @@ def test_local_mode_ignores_the_public_host_setting(monkeypatch):
 
 # ---- on ----
 
+def test_the_log_says_where_the_address_came_from(demo_mode, caplog, monkeypatch):
+    monkeypatch.setenv("RENDER", "true")
+    request = {"type": "http", "method": "POST", "path": "/predict", "root_path": "",
+               "headers": [(b"content-length", b"2"), (b"cf-connecting-ip", b"203.0.113.5")],
+               "client": ("192.0.2.9", 1)}
+    with caplog.at_level("INFO", logger="uvicorn.error"):
+        demo.DemoGuard(app=None)._refusal(request)
+    assert "counted as 203.0.113.5, read from CF-Connecting-IP;" in caplog.text
+
+
 def test_the_host_gives_its_own_name(demo_mode, monkeypatch):
     monkeypatch.setenv("RENDER_EXTERNAL_HOSTNAME", "name.onrender.com")
     assert demo.allowed_hosts() == ["127.0.0.1", "localhost", "name.onrender.com"]
@@ -58,13 +68,13 @@ def test_only_the_first_few_visitors_are_logged(demo_mode, caplog):
     guard = demo.DemoGuard(app=None)
     request = {"type": "http", "method": "POST", "path": "/predict", "root_path": "",
                "headers": [(b"content-length", b"2"), (b"x-forwarded-for", b"203.0.113.5")],
-               "client": ("10.0.0.9", 1)}
+               "client": ("192.0.2.9", 1)}
     with caplog.at_level("INFO", logger="uvicorn.error"):
         for _ in range(10):
             guard._refusal(request)
     lines = [m for m in caplog.messages if m.startswith("visitor check")]
     assert len(lines) == demo.VISITOR_CHECKS == 3
-    assert "203.0.113.5" in lines[0] and "counted as 10.0.0.9" in lines[0]
+    assert "counted as 192.0.2.9, read from the connection;" in lines[0] and "203.0.113.5" in lines[0]
 
 def test_demo_saves_nothing(demo_mode, client, txn, temp_db):
     body = client.post("/predict", json=txn).json()
@@ -121,16 +131,73 @@ def test_limits_across_visitors_and_refusals_are_not_counted():
     assert limiter.wait("/upload", "a") == 0
 
 
-def scope(forwarded=None, client=("10.0.0.9", 1234)):
+def scope(forwarded=None, client=("192.0.2.9", 1234), cloudflare=()):
     headers = [(b"x-forwarded-for", forwarded.encode())] if forwarded else []
+    headers += [(b"cf-connecting-ip", value.encode()) for value in cloudflare]
     return {"headers": headers, "client": client}
 
 
 def test_visitor_address_cannot_be_faked_from_the_left(monkeypatch):
-    assert demo.visitor(scope("1.1.1.1")) == "10.0.0.9"  # header ignored unless a proxy is declared
+    assert demo.visitor(scope("198.51.100.1")) == ("192.0.2.9", "the connection")  # no proxy declared
     monkeypatch.setenv("FRAUD_PROXY_HOPS", "1")
-    assert demo.visitor(scope("6.6.6.6, 2.2.2.2")) == "2.2.2.2"
-    assert demo.visitor(scope()) == "10.0.0.9"
+    assert demo.visitor(scope("198.51.100.66, 203.0.113.2")) == ("203.0.113.2", "X-Forwarded-For")
+    assert demo.visitor(scope()) == ("192.0.2.9", "the connection")
+
+
+@pytest.mark.parametrize("sent, counted", [
+    ("203.0.113.5", "203.0.113.5"),
+    ("2001:db8:1:2:aaaa::1", "2001:db8:1:2::/64"),
+    ("::ffff:203.0.113.5", "203.0.113.5"),
+])
+def test_on_render_the_cloudflare_header_is_used(monkeypatch, sent, counted):
+    monkeypatch.setenv("RENDER", "true")
+    monkeypatch.setenv("FRAUD_PROXY_HOPS", "1")  # left over from the first deploy: no effect
+    forged = scope("198.51.100.66, 198.51.100.77", cloudflare=[sent])
+    assert demo.visitor(forged) == (counted, "CF-Connecting-IP")
+
+
+@pytest.mark.parametrize("values, problem", [
+    ([], "no"),
+    ([""], "unusable"),
+    (["not an address"], "unusable"),
+    (["203.0.113.5, 198.51.100.1"], "unusable"),
+    (["203.0.113.5:443"], "unusable"),
+    (["2001:db8::1%made-up"], "unusable"),
+    (["203.0.113.5", "198.51.100.1"], "unusable"),  # sent twice: no telling which is real
+])
+def test_on_render_without_a_usable_cloudflare_header_nothing_sent_is_believed(monkeypatch, values, problem):
+    monkeypatch.setenv("RENDER", "true")
+    monkeypatch.setenv("FRAUD_PROXY_HOPS", "1")
+    who = demo.visitor(scope("198.51.100.66", cloudflare=values))
+    assert who == ("192.0.2.9", f"the connection ({problem} CF-Connecting-IP)")
+
+
+@pytest.mark.parametrize("render", [None, "", "1", "false"])
+@pytest.mark.parametrize("hops", ["", "1"])
+def test_off_render_the_cloudflare_header_is_ignored(monkeypatch, render, hops):
+    if render is not None:
+        monkeypatch.setenv("RENDER", render)
+    monkeypatch.setenv("FRAUD_PROXY_HOPS", hops)
+    assert demo.visitor(scope(cloudflare=["203.0.113.5"])) == ("192.0.2.9", "the connection")
+
+
+def predictions(client, txn, count, headers):
+    return [client.post("/predict", json=txn, headers=headers(i)).status_code for i in range(count)]
+
+
+def test_on_render_forged_forwarding_entries_do_not_buy_more_requests(demo_mode, client, txn, monkeypatch):
+    monkeypatch.setenv("RENDER", "true")
+    codes = predictions(client, txn, 31, lambda i: {
+        "CF-Connecting-IP": "203.0.113.5", "X-Forwarded-For": f"198.51.100.{i}"})
+    assert codes == [200] * 30 + [429]
+    other = client.post("/predict", json=txn, headers={"CF-Connecting-IP": "203.0.113.6"})
+    assert other.status_code == 200  # a different visitor has an allowance of their own
+
+
+@pytest.mark.parametrize("header", ["CF-Connecting-IP", "True-Client-IP", "X-Forwarded-For", "X-Real-IP"])
+def test_off_render_no_header_buys_more_requests(demo_mode, client, txn, header):
+    codes = predictions(client, txn, 31, lambda i: {header: f"198.51.100.{i}"})
+    assert codes == [200] * 30 + [429]
 
 
 @pytest.mark.parametrize("path", ["/predict%0A", "/upload%0A", "/predict/", "//predict", "/predict%00", "/history"])
@@ -148,7 +215,7 @@ def test_demo_has_no_way_around_the_limits(demo_mode, client, txn, path):
     (["nonsense", "other nonsense"], 1),
 ])
 def test_one_person_cannot_count_as_many(addresses, visitors):
-    assert len({demo.visitor(scope(client=(a, 1))) for a in addresses}) == visitors
+    assert len({demo.visitor(scope(client=(a, 1)))[0] for a in addresses}) == visitors
 
 
 # ---- the public entry point, in its own process as it would be deployed ----

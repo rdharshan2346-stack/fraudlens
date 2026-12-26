@@ -38,11 +38,24 @@ def allowed_hosts() -> list[str]:
     return ["127.0.0.1", "localhost"] + [h.strip() for h in extra if h.strip()]
 
 
+def on_render() -> bool:
+    return os.environ.get("RENDER") == "true"  # Render sets this on every service
+
+
+def _ip(text: str):
+    """The address written in `text`, or None."""
+    if "%" in text:  # an IPv6 zone is free text
+        return None
+    try:
+        return ipaddress.ip_address(text.strip())
+    except ValueError:
+        return None
+
+
 def _one_visitor(address: str) -> str:
     """An IPv6 user is normally given a whole /64 and can change address at will."""
-    try:
-        ip = ipaddress.ip_address(address)
-    except ValueError:
+    ip = _ip(address)
+    if ip is None:
         return "unknown"  # one shared allowance, so made-up text buys nothing
     if ip.version == 6:
         if ip.ipv4_mapped:
@@ -51,21 +64,41 @@ def _one_visitor(address: str) -> str:
     return str(ip)
 
 
-def visitor(scope) -> str:
-    """The caller's address. Behind a host's proxies every caller has the proxy's
-    address, so set FRAUD_PROXY_HOPS to the number of proxies that add to
-    X-Forwarded-For. Entries further left are sent by the caller and can be faked."""
+def _headers(scope, wanted: bytes) -> list[str]:
+    return [value.decode("latin-1") for name, value in scope["headers"] if name == wanted]
+
+
+def visitor(scope) -> tuple[str, str]:
+    """(who to count the request against, where that was read from).
+
+    A header is believed only where something in front of the app is known to write it.
+
+    On Render every public request passes through Cloudflare, which puts the caller's
+    address in CF-Connecting-IP. X-Forwarded-For is not used there: it holds whatever the
+    caller sent, followed by proxy addresses.
+
+    Elsewhere CF-Connecting-IP is ignored, since any caller can send it. Behind your own
+    proxies set FRAUD_PROXY_HOPS to the number that add to X-Forwarded-For; entries
+    further left are sent by the caller.
+
+    Otherwise the address of the connection is used. Behind a proxy that makes visitors
+    share an allowance: strict, but nobody can fake it. This relies on uvicorn running
+    with --no-proxy-headers, so that it does not rewrite that address from a header.
+    """
+    client = scope.get("client")
+    connection = client[0] if client else ""
+    if on_render():
+        values = _headers(scope, b"cf-connecting-ip")
+        if len(values) == 1 and _ip(values[0]):
+            return _one_visitor(values[0]), "CF-Connecting-IP"
+        problem = "unusable" if values else "no"
+        return _one_visitor(connection), f"the connection ({problem} CF-Connecting-IP)"
     hops = int(os.environ.get("FRAUD_PROXY_HOPS") or 0)
     if hops:
-        forwarded = [
-            entry.strip()
-            for name, value in scope["headers"] if name == b"x-forwarded-for"
-            for entry in value.decode("latin-1").split(",")
-        ]
+        forwarded = [entry for value in _headers(scope, b"x-forwarded-for") for entry in value.split(",")]
         if len(forwarded) >= hops:
-            return _one_visitor(forwarded[-hops])
-    client = scope.get("client")
-    return _one_visitor(client[0]) if client else "unknown"
+            return _one_visitor(forwarded[-hops]), "X-Forwarded-For"
+    return _one_visitor(connection), "the connection"
 
 
 class RateLimiter:
@@ -100,7 +133,7 @@ class RateLimiter:
 
 limiter = RateLimiter()
 
-VISITOR_CHECKS = 3  # requests logged after each start, to set FRAUD_PROXY_HOPS by
+VISITOR_CHECKS = 3  # requests logged after each start, to check addresses are read correctly
 
 
 class DemoGuard:
@@ -114,9 +147,10 @@ class DemoGuard:
         if self.logged >= VISITOR_CHECKS:
             return
         self.logged += 1
-        forwarded = b", ".join(v for k, v in scope["headers"] if k == b"x-forwarded-for")
+        who, source = visitor(scope)
         logging.getLogger("uvicorn.error").info(
-            "visitor check: X-Forwarded-For=%r, counted as %s", forwarded.decode("latin-1")[:300], visitor(scope))
+            "visitor check: counted as %s, read from %s; X-Forwarded-For=%r",
+            who, source, ", ".join(_headers(scope, b"x-forwarded-for"))[:300])
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http" and scope["method"] == "POST" and enabled():
@@ -140,7 +174,7 @@ class DemoGuard:
             limit = UPLOAD_MAX_BYTES if path == "/upload" else BODY_MAX_BYTES[path]
             return JSONResponse({"detail": f"The {what} is larger than the demo's limit of {limit // 1024} KB."}, 413)
         self._log_visitor(scope)
-        seconds = limiter.wait(path, visitor(scope))
+        seconds = limiter.wait(path, visitor(scope)[0])
         if seconds:
             message = f"Too many requests for the demo. Try again in {seconds} seconds."
             return JSONResponse({"detail": message}, 429, {"Retry-After": str(seconds)})
