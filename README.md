@@ -1,5 +1,8 @@
 # FraudLens
 
+**Live demo: <https://fraudlens-q5of.onrender.com>**  
+The first visit can take about a minute (the free server sleeps), and all the data is synthetic (PaySim).
+
 Fraud screening for mobile-money payments, built on the PaySim simulated transaction log. Two models
 score each payment side by side, SHAP explains both, and a FastAPI service and React app tie it
 together. The web app calls itself *Fraud Desk*.
@@ -126,8 +129,8 @@ once and refuses to run again while `results/model_c_test.csv` exists.
 
 ## Public demo mode
 
-For a copy that strangers can use. It is **off by default**; the local app is not affected. Nothing is
-deployed yet.
+For a copy that strangers can use. It is **off by default**; the local app is not affected. The live
+demo linked at the top runs in this mode.
 
 ```powershell
 cd frontend; npm install; npm run build; cd ..
