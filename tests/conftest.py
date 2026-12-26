@@ -2,13 +2,15 @@
 
 No test may touch data/history.db: every test gets a temporary database, and the
 session fails if the real one changed while the tests ran (also the case if you
-use the app at the same time).
+use the app at the same time). The account history store is only ever read, and
+the session checks that too.
 """
 import pytest
 from fastapi.testclient import TestClient
 
 from api import history
 from api.main import app
+from src.account_features import STORE_PATH
 
 
 def _snapshot(path):
@@ -17,9 +19,10 @@ def _snapshot(path):
 
 @pytest.fixture(scope="session", autouse=True)
 def real_database_is_untouched():
-    before = _snapshot(history.DEFAULT_DB)
+    before = _snapshot(history.DEFAULT_DB), _snapshot(STORE_PATH)
     yield
-    assert _snapshot(history.DEFAULT_DB) == before, "data/history.db changed during the tests"
+    assert _snapshot(history.DEFAULT_DB) == before[0], "data/history.db changed during the tests"
+    assert _snapshot(STORE_PATH) == before[1], "data/account_history.db changed during the tests"
 
 
 @pytest.fixture(autouse=True)
