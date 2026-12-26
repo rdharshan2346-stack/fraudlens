@@ -85,8 +85,15 @@ def feature_matrix(scorer, transactions: list[dict]) -> pd.DataFrame:
 
 
 def _safe(value):
-    """Stop spreadsheets from running a cell as a formula."""
-    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@", "\t"):
+    """Stop spreadsheets from running a text cell as a formula.
+
+    Semicolons and tabs are removed first: a spreadsheet that uses them as the
+    separator would split the cell and start a new one in the middle of it.
+    """
+    if not isinstance(value, str):
+        return value
+    value = value.replace(";", " ").replace("\t", " ")
+    if value.lstrip()[:1] in ("=", "+", "-", "@"):
         try:
             float(value)
         except ValueError:
@@ -96,7 +103,7 @@ def _safe(value):
 
 def results_csv(scored: list[dict], bad) -> str:
     out = io.StringIO()
-    writer = csv.writer(out)
+    writer = csv.writer(out, quoting=csv.QUOTE_ALL)
     writer.writerow(["line", *COLUMNS, "fraud_probability", "risk_label", "error"])
     rows = [
         (r["line"], [r["transaction"][c] for c in COLUMNS], r["fraud_probability"], r["risk_label"], "")

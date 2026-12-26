@@ -124,6 +124,17 @@ def test_formulas_are_neutralised_in_the_download(client, txn):
     assert downloaded[1]["amount"] == "-5"  # a negative number is not a formula
 
 
+@pytest.mark.parametrize("cell", ["a;=1+1", "a\t@cmd", "  =1+1", ";-2+3", "x;y;+z"])
+def test_formulas_hidden_behind_spaces_or_other_separators(client, txn, cell):
+    # both an accepted row and a rejected one, whose values are copied as they came
+    content = to_csv([{**txn, "nameOrig": cell}, {**txn, "nameDest": cell, "amount": -1}])
+    text = upload(client, content).json()["results_csv"]
+    for delimiter in (",", ";", "\t"):  # however a spreadsheet decides to split it
+        for row in csv.reader(io.StringIO(text), delimiter=delimiter):
+            for value in row:
+                assert value.lstrip()[:1] not in ("=", "+", "@"), (delimiter, value)
+
+
 @pytest.mark.parametrize("content, words", [
     (b"", "Missing"),
     (b"a,b\n1,2\n", "Missing"),
