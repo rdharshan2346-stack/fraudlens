@@ -148,13 +148,37 @@ In demo mode:
 - each visitor gets 30 checks and 3 uploads a minute, and everybody together 120 and 10.
 
 `api.site` serves the built web app and the API together, and refuses to start unless
-`FRAUD_DEMO=1`. On a host, also set `FRAUD_ALLOWED_HOSTS` to the public host name, and
-`FRAUD_PROXY_HOPS` to the number of proxies in front, or every visitor shares one limit.
+`FRAUD_DEMO=1`. On a host, also set `FRAUD_ALLOWED_HOSTS` to the public host name (Render's is
+added for you), and `FRAUD_PROXY_HOPS` to the number of proxies in front, or every visitor shares
+one limit.
 The limits are kept in memory, for one server process.
 
 The smaller store keeps every person who was ever paid. It gives the same features for every row of
 the PaySim log; `python -m src.compare_stores` compares scores on new payments and writes
 [`results/store_comparison.csv`](results/store_comparison.csv).
+
+### Deploying to Render's free tier
+
+[`render.yaml`](render.yaml) describes one free web service. Its build step,
+[`deploy/build.sh`](deploy/build.sh), installs [`requirements-deploy.txt`](requirements-deploy.txt),
+downloads the two models and the smaller store from the GitHub release `demo-data-v1`, checks them
+against the checksums in [`deploy/assets.json`](deploy/assets.json), and builds the web app.
+
+1. Make the release files: `python -m src.slim_store`, then `python deploy/make_release.py`.
+2. On GitHub, publish a release with the tag `demo-data-v1` and attach everything in `data/release/`.
+3. If the repository is private, make a fine-grained token that can only read its contents.
+4. In Render, choose **New > Blueprint**, connect the repository, give the token as `GITHUB_TOKEN`
+   if asked, and deploy.
+5. Open the site once, check one transaction, and find `visitor check` in the logs. "counted as"
+   should be your own public address. If it is not, set `FRAUD_PROXY_HOPS` in `render.yaml` to the
+   position of your address in `X-Forwarded-For`, counting from the right.
+
+A push does not deploy; use **Manual Deploy**. The first three checks after each start write the
+caller's address to the server log, for step 5.
+
+Tried on Linux limited to 512 MB and 0.1 CPU, on a laptop rather than on Render: the server answered
+about 17 s after starting, its memory peaked at 242 MB, and a single check took about 0.3 s. Render
+also needs time to wake a sleeping free service.
 
 ## API
 
