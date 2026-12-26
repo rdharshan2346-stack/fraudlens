@@ -20,8 +20,12 @@ npm run dev        # http://localhost:5173
 
 ## How it connects
 
-- All data calls are in `src/api.js`: `GET /api/health` and `POST /api/predict`, which
-  `vite.config.js` proxies to `http://127.0.0.1:8000`. A deployed build would need the same route on
-  its web server.
+- All data calls are in `src/api.js`: `/api/health`, `/api/predict`, `/api/history` and
+  `/api/upload`, which `vite.config.js` proxies to `http://127.0.0.1:8000`. A deployed build would
+  need the same route on its web server, sending `Host: 127.0.0.1` to the API.
+- **History** shows the checks saved by the API, so it survives a browser restart.
+- **Upload** scores a PaySim-format CSV and lets you download the results.
+- There is no login. With `npm run dev -- --host`, anyone on your network can use the app,
+  including reading and clearing History.
 - The Results page is built from `../results/final.csv`, and the limitations on the About page from
   `../README.md`, so both update when those files change.

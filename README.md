@@ -55,7 +55,34 @@ curl -X POST http://127.0.0.1:8000/predict -H "Content-Type: application/json" -
 
 # 5. Run the dashboard
 streamlit run app.py
+
+# 6. Run the API and React frontend together (Windows)
+.\start.bat
+
+# 7. Run the tests (needs models/best_model.joblib; never touches data/history.db)
+python -m pytest
 ```
+
+## API
+
+| endpoint | what it does |
+|---|---|
+| `GET /health` | status and model name |
+| `POST /predict` | score one transaction, return the top three reasons, and save the check |
+| `GET /history?limit=&offset=` | saved checks, newest first (`limit` up to 500) |
+| `DELETE /history` | delete every saved check |
+| `POST /upload` | score a CSV (multipart field `file`); returns counts, riskiest rows, bad rows and a results CSV |
+
+- **Validation:** money fields must be finite, from 0 to 1 trillion; `step` 1-744; `type` one of the
+  five PaySim types; account IDs 1-64 characters. Anything else gets a 422 naming the field. A
+  payment larger than the balance is **not** rejected, because PaySim has legitimate rows like that.
+- **History:** single checks are saved in `data/history.db` (SQLite, git-ignored); uploaded rows are
+  not. Set `FRAUD_HISTORY_DB` to use another file.
+- **Upload:** PaySim column names on the first line, extra columns ignored, one row per line, at most
+  10,000 rows and 5 MB. Bad rows are listed by line number and the rest are still scored.
+- **Access:** there is **no login**. The API listens on 127.0.0.1 and accepts only that host name.
+  If you expose the frontend with `npm run dev -- --host`, anyone on your network can read and
+  delete the history.
 
 ## Results
 
