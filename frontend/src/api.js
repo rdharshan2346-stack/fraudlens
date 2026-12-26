@@ -8,6 +8,9 @@ import finalCsv from '../../results/final.csv?raw'
 export const PREDICT_TIMEOUT_MS = 10_000
 const HEALTH_TIMEOUT_MS = 5_000
 export const HISTORY_PAGE = 50
+const UPLOAD_TIMEOUT_MS = 120_000
+export const UPLOAD_MAX_BYTES = 5 * 1024 * 1024
+export const UPLOAD_MAX_ROWS = 10_000
 
 const NOT_RUNNING = 'The fraud API is not running. Start it (start.bat in the project folder), then try again.'
 const UNREADABLE = 'The API sent a reply this app could not read.'
@@ -16,6 +19,7 @@ export class ApiError extends Error {}
 
 // FastAPI's 422 body is { detail: [{ loc: ['body', field], msg }] }.
 function rejectedMessage(body) {
+  if (typeof body?.detail === 'string') return body.detail // a problem with a whole file
   const problems = Array.isArray(body?.detail)
     ? body.detail.map((d) => `${d.loc?.slice(1).join('.') || 'request'}: ${d.msg}`)
     : []
@@ -43,7 +47,7 @@ async function request(path, { timeoutMs, isValid, ...options }) {
 
   // The proxy answers 502 (503/504 behind other servers) when it cannot reach FastAPI.
   if ([502, 503, 504].includes(response.status)) throw new ApiError(NOT_RUNNING)
-  if (response.status === 422) throw new ApiError(rejectedMessage(body))
+  if (response.status === 422 || response.status === 413) throw new ApiError(rejectedMessage(body))
   if (!response.ok) {
     throw new ApiError(`The API hit an error (status ${response.status}) and could not answer. Check its window for details.`)
   }
@@ -82,6 +86,18 @@ export async function getLimitations() {
     .split(/^- /m)
     .map((item) => item.replace(/\s+/g, ' ').trim())
     .filter(Boolean)
+}
+
+// Score a CSV file. Nothing is saved on the server.
+export function uploadCsv(file) {
+  const body = new FormData()
+  body.append('file', file)
+  return request('/upload', {
+    method: 'POST',
+    body,
+    timeoutMs: UPLOAD_TIMEOUT_MS,
+    isValid: (b) => Array.isArray(b.riskiest) && typeof b.results_csv === 'string',
+  })
 }
 
 // Saved checks, newest first.

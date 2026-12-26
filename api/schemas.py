@@ -43,6 +43,28 @@ class CheckOut(PredictionOut):
     saved: bool = Field(..., description="False if the check could not be written to history")
 
 
+class ScoredRow(BaseModel):
+    line: int
+    transaction: TransactionIn
+    fraud_probability: float
+    risk_label: RiskLabel
+
+
+class RowError(BaseModel):
+    line: int
+    message: str
+
+
+class UploadOut(BaseModel):
+    total_rows: int
+    scored: int
+    rejected: int
+    counts: dict[RiskLabel, int]
+    riskiest: list[ScoredRow]
+    errors: list[RowError]
+    results_csv: str
+
+
 class HistoryItem(PredictionOut):
     id: int
     created_at: str

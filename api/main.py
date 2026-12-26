@@ -4,17 +4,18 @@ Loads the model saved by src/train.py (via src.scoring.FraudScorer) and
 exposes POST /predict, which scores a single transaction and returns a
 fraud probability, a risk label, and the top 3 features (by local SHAP
 contribution) driving that score. Every check is saved (api/history.py);
-GET and DELETE /history read and clear them.
+GET and DELETE /history read and clear them. POST /upload scores a CSV file
+(api/batch.py); uploaded rows are not added to history.
 """
 import logging
 import sqlite3
 
-from fastapi import FastAPI, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from api import history
-from api.schemas import CheckOut, HistoryOut, TransactionIn
+from api import batch, history
+from api.schemas import CheckOut, HistoryOut, TransactionIn, UploadOut
 from src.scoring import FraudScorer
 
 app = FastAPI(title="PaySim Fraud Detection API")
@@ -46,6 +47,17 @@ def predict(txn: TransactionIn):
         logging.getLogger("uvicorn.error").exception("Could not save the check to history")
         saved = False
     return {**result, "saved": saved}
+
+
+@app.post("/upload", response_model=UploadOut)
+def upload(file: UploadFile):
+    data = file.file.read(batch.MAX_BYTES + 1)
+    if len(data) > batch.MAX_BYTES:
+        raise HTTPException(413, f"The file is larger than {batch.MAX_BYTES // (1024 * 1024)} MB.")
+    try:
+        return batch.score_file(scorer, data)
+    except batch.FileError as error:
+        raise HTTPException(422, str(error)) from None
 
 
 @app.get("/history", response_model=HistoryOut)

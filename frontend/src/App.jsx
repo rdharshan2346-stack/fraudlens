@@ -3,9 +3,11 @@ import AboutScreen from './screens/AboutScreen.jsx'
 import CheckScreen from './screens/CheckScreen.jsx'
 import HistoryScreen from './screens/HistoryScreen.jsx'
 import ResultsScreen from './screens/ResultsScreen.jsx'
+import UploadScreen from './screens/UploadScreen.jsx'
 
 const TABS = [
   ['check', 'Check'],
+  ['upload', 'Upload'],
   ['history', 'History'],
   ['results', 'Results'],
   ['about', 'About'],
@@ -21,7 +23,7 @@ function Tabs({ tab, className, label }) {
           key={id}
           href={`#${id}`}
           aria-current={tab === id ? 'page' : undefined}
-          className={`flex-1 px-4 py-3 text-center text-sm font-semibold tracking-wide whitespace-nowrap transition ${
+          className={`flex-1 px-1 py-3 md:px-4 text-center text-sm font-semibold tracking-wide whitespace-nowrap transition ${
             tab === id ? 'text-gold-light shadow-[inset_0_-2px_0_var(--color-gold)]' : 'text-ash-400 hover:text-ash-100'
           }`}
         >
@@ -60,6 +62,10 @@ export default function App() {
         {/* kept mounted so the form and result survive switching tabs */}
         <div hidden={tab !== 'check'}>
           <CheckScreen />
+        </div>
+        {/* kept mounted so a scored file is still there after switching tabs */}
+        <div hidden={tab !== 'upload'}>
+          <UploadScreen />
         </div>
         {tab === 'history' && <HistoryScreen />}
         {tab === 'results' && <ResultsScreen />}
