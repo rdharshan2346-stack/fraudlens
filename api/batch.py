@@ -73,7 +73,7 @@ def parse(data: bytes):
     return good, bad
 
 
-def probabilities(scorer, transactions: list[dict]):
+def feature_matrix(scorer, transactions: list[dict]) -> pd.DataFrame:
     """The same feature building as FraudScorer.build_feature_row, for many rows at once."""
     df = pd.DataFrame(transactions)
     df["type"] = df["type"].astype("category")
@@ -81,8 +81,7 @@ def probabilities(scorer, transactions: list[dict]):
     df["senderDegree"] = 0
     df["receiverDegree"] = 0
     df["repeatLinkCount"] = 1
-    X = df.reindex(columns=scorer.feature_columns, fill_value=0)
-    return scorer.model.predict_proba(X)[:, 1]
+    return df.reindex(columns=scorer.feature_columns, fill_value=0)
 
 
 def _safe(value):
@@ -110,7 +109,7 @@ def results_csv(scored: list[dict], bad) -> str:
 
 def score_file(scorer, data: bytes) -> dict:
     good, bad = parse(data)
-    values = probabilities(scorer, [t for _, t in good]) if good else []
+    values = scorer.model.predict_proba(feature_matrix(scorer, [t for _, t in good]))[:, 1] if good else []
     scored = [
         {"line": line, "transaction": t, "fraud_probability": float(p), "risk_label": scorer.risk_label_for(float(p))}
         for (line, t), p in zip(good, values)
