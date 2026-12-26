@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { getHealth, predict } from '../api.js'
 import Gauge from '../components/Gauge.jsx'
 import { ErrorState, PageTitle, Reasons, RiskLabel, useData } from '../components/ui.jsx'
@@ -13,6 +13,20 @@ const GROUPS = [
 ]
 
 const EMPTY = Object.fromEntries(GROUPS.flatMap((g) => g.fields.map(([name]) => [name, ''])))
+
+// Shown while waiting; admits it when the API is slow.
+function Waiting() {
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), 3000)
+    return () => clearTimeout(timer)
+  }, [])
+  return (
+    <p className="mt-2 text-center text-sm text-ash-400">
+      {slow ? 'The API is taking longer than usual. Still waiting…' : 'Checking the transaction…'}
+    </p>
+  )
+}
 
 export default function CheckScreen({ onChecked }) {
   const [form, setForm] = useState({ ...EMPTY, type: 'TRANSFER' })
@@ -50,6 +64,7 @@ export default function CheckScreen({ onChecked }) {
       if (id !== request.current) return
       setCheck({ status: 'done', result, txn })
       onChecked(txn, result)
+      if (health.error) health.retry() // the API is back: clear the warning
     } catch (error) {
       if (id === request.current) setCheck({ status: 'error', message: error.message, txn })
     }
@@ -76,6 +91,13 @@ export default function CheckScreen({ onChecked }) {
       <PageTitle eyebrow="Screening" title="Check a transaction">
         Enter one payment to get a risk score and the three things that drove it.
       </PageTitle>
+
+      {/* not while the result panel is already showing a failure, to avoid saying it twice */}
+      {health.error && status !== 'error' && (
+        <div className="mb-6">
+          <ErrorState message={health.error} onRetry={health.retry} />
+        </div>
+      )}
 
       <div className="grid items-start gap-6 lg:grid-cols-[1.25fr_1fr]">
         <form className="panel" onSubmit={submit} noValidate>
@@ -154,7 +176,7 @@ export default function CheckScreen({ onChecked }) {
           <Gauge score={status === 'done' ? riskScore(result.fraud_probability) : null} label={result?.risk_label} loading={status === 'loading'} />
 
           {status === 'idle' && <p className="mt-2 text-center text-sm text-ash-400">Load a sample or fill in the form to see a score.</p>}
-          {status === 'loading' && <p className="mt-2 text-center text-sm text-ash-400">Checking the transaction…</p>}
+          {status === 'loading' && <Waiting />}
           {status === 'error' && (
             <div className="mt-4">
               <ErrorState message={check.message} onRetry={() => send(txn)} />
@@ -173,8 +195,9 @@ export default function CheckScreen({ onChecked }) {
 
           <p className="mt-5 border-t border-ash-700 pt-4 text-xs leading-relaxed text-ash-400">
             {health.data && `Current API model: ${MODEL_NAMES[health.data.model] ?? health.data.model}. `}
+            {health.loading && 'Contacting the API… '}
             {health.error && 'Model status is unavailable. '}
-            It relies on balance fields that give the answer away, so treat scores as a demonstration.{' '}
+            The model relies on balance fields that give the answer away, so treat scores as a demonstration.{' '}
             <a href="#results" className="text-gold underline underline-offset-2">
               See the honest results
             </a>

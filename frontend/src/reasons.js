@@ -8,9 +8,13 @@ function fact(feature, t) {
   }
   const sent = t.oldbalanceOrg - t.amount - t.newbalanceOrig
   const received = t.oldbalanceDest + t.amount - t.newbalanceDest
+  // The model's two balance checks assume money leaves the sender. A cash in raises
+  // the balance, so say so instead of calling correct balances a mismatch.
+  const isCashInToSender = t.type === 'CASH_IN' && Math.abs(t.oldbalanceOrg + t.amount - t.newbalanceOrig) < 0.01
   const facts = {
-    errorBalanceOrig:
-      Math.abs(sent) < 0.01
+    errorBalanceOrig: isCashInToSender
+      ? 'The sender’s balance rises by the amount (a cash in), which the model’s money-out check counts as a mismatch'
+      : Math.abs(sent) < 0.01
         ? 'The sender’s balance falls by exactly the amount sent'
         : `The sender’s balances do not match the amount (off by ${money(Math.abs(sent))})`,
     errorBalanceDest:

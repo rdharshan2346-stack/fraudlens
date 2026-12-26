@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { IS_MOCK, loadHistory, saveHistory } from './api.js'
+import { loadHistory, saveHistory } from './api.js'
 import AboutScreen from './screens/AboutScreen.jsx'
 import CheckScreen from './screens/CheckScreen.jsx'
 import HistoryScreen from './screens/HistoryScreen.jsx'
@@ -61,11 +61,6 @@ export default function App() {
             <span className="font-serif text-2xl font-semibold tracking-wide whitespace-nowrap">Fraud Desk</span>
           </a>
           <Tabs tab={tab} count={history.length} label="Main" className="hidden self-stretch md:flex md:items-stretch md:[&>a]:flex md:[&>a]:items-center" />
-          {IS_MOCK && (
-            <span className="rounded-full border border-dashed border-gold px-3 py-1 text-[10px] font-bold tracking-[0.18em] whitespace-nowrap text-gold-light uppercase">
-              Sample data
-            </span>
-          )}
         </div>
       </header>
 

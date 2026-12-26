@@ -9,5 +9,4 @@ export const MODEL_NAMES = {
   logistic_regression: 'Logistic regression',
   random_forest: 'Random forest',
   xgboost: 'XGBoost',
-  sample_rule: 'Sample rule (not a model)',
 }

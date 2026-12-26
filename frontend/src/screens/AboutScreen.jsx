@@ -39,8 +39,8 @@ export default function AboutScreen() {
           ))}
         </ol>
         <p className="mt-4 text-sm leading-relaxed text-ash-400">
-          Right now this app runs on sample data. The two sample transactions show the current model’s recorded answers;
-          anything else is scored by a simple stand-in rule, not the model.
+          Scores and reasons come from the fraud API running on your computer. Its model uses account balances, which
+          give the answer away in this dataset, so read the Results page before trusting a score.
         </p>
       </section>
 
