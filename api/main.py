@@ -5,39 +5,23 @@ exposes POST /predict, which scores a single transaction and returns a
 fraud probability, a risk label, and the top 3 features (by local SHAP
 contribution) driving that score.
 """
-from typing import Literal
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
-from fastapi import FastAPI
-from pydantic import BaseModel, Field
-
+from api.schemas import PredictionOut, TransactionIn
 from src.scoring import FraudScorer
 
 app = FastAPI(title="PaySim Fraud Detection API")
 scorer = FraudScorer()
 
 
-class TransactionIn(BaseModel):
-    step: int = Field(..., description="Simulation hour (1-744)")
-    type: Literal["PAYMENT", "TRANSFER", "CASH_OUT", "DEBIT", "CASH_IN"]
-    amount: float
-    nameOrig: str
-    oldbalanceOrg: float
-    newbalanceOrig: float
-    nameDest: str
-    oldbalanceDest: float
-    newbalanceDest: float
-
-
-class FeatureContribution(BaseModel):
-    feature: str
-    contribution: float
-
-
-class PredictionOut(BaseModel):
-    fraud_probability: float
-    risk_label: Literal["low", "medium", "high"]
-    model_used: str
-    top_features: list[FeatureContribution]
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request: Request, exc: RequestValidationError):
+    # FastAPI's default reply echoes the input back, and NaN or Infinity cannot be
+    # written as JSON, which would turn a 422 into a 500. So the input is left out.
+    detail = [{"type": e["type"], "loc": list(e["loc"]), "msg": e["msg"]} for e in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": detail})
 
 
 @app.get("/health")
