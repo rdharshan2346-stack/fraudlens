@@ -17,21 +17,25 @@ from pathlib import Path
 
 import joblib
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 from imblearn.over_sampling import SMOTE
 from imblearn.pipeline import Pipeline as ImbPipeline
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
+from sklearn.base import BaseEstimator, ClassifierMixin, clone
 from sklearn.metrics import (
     ConfusionMatrixDisplay,
+    precision_recall_curve,
     PrecisionRecallDisplay,
     average_precision_score,
     f1_score,
     precision_score,
     recall_score,
 )
+from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import FunctionTransformer, StandardScaler
 from xgboost import XGBClassifier
 
 from src.data import clean_data, load_stratified_sample, stratified_split
@@ -42,16 +46,64 @@ RESULTS_DIR = Path(__file__).resolve().parent.parent / "results"
 MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
 
 
-def prepare_data():
+# Features that encode PaySim's balance-conservation invariant (and so can leak the label).
+LEAKY_FEATURES = ["errorBalanceOrig", "errorBalanceDest", "accountEmptied"]
+
+
+def prepare_data(drop_features=(), use_graph=True):
     df = clean_data(load_stratified_sample())
     df = build_features(df)
     train_df, test_df = stratified_split(df)
     train_df, test_df = fit_transform_graph_features(train_df, test_df)
 
-    feature_cols = get_feature_columns(train_df) + GRAPH_FEATURE_COLUMNS
+    feature_cols = [c for c in get_feature_columns(train_df) if c not in drop_features]
+    if use_graph:
+        feature_cols += GRAPH_FEATURE_COLUMNS
     X_train, y_train = train_df[feature_cols], train_df["isFraud"]
     X_test, y_test = test_df[feature_cols], test_df["isFraud"]
     return X_train, X_test, y_train, y_test, feature_cols
+
+
+def drop_graph_columns(X):
+    """LR only: graph features are computed in-sample for train rows (each row
+    counts itself) but out-of-sample for test rows, a shift that a linear model
+    extrapolates badly on (it flagged ~19% of test rows). Trees are unaffected."""
+    return X.drop(columns=GRAPH_FEATURE_COLUMNS, errors="ignore")
+
+
+def signed_log1p(X):
+    """Compress heavy-tailed money columns (up to ~1e8) so a linear model's scores don't saturate."""
+    X = np.asarray(X, dtype="float64")
+    return np.sign(X) * np.log1p(np.abs(X))
+
+
+class ThresholdedClassifier(BaseEstimator, ClassifierMixin):
+    """Wraps a classifier and picks the F1-maximising decision threshold on a
+    stratified validation split carved out of the *training* data only.
+    The test split is never used for fitting or threshold selection.
+    """
+
+    def __init__(self, base, val_size=0.2, random_state=42):
+        self.base = base
+        self.val_size = val_size
+        self.random_state = random_state
+
+    def fit(self, X, y):
+        X_fit, X_val, y_fit, y_val = train_test_split(
+            X, y, test_size=self.val_size, stratify=y, random_state=self.random_state
+        )
+        self.model_ = clone(self.base).fit(X_fit, y_fit)
+        prec, rec, thr = precision_recall_curve(y_val, self.model_.predict_proba(X_val)[:, 1])
+        f1 = 2 * prec[:-1] * rec[:-1] / np.clip(prec[:-1] + rec[:-1], 1e-12, None)
+        self.threshold_ = float(thr[np.argmax(f1)])
+        self.classes_ = self.model_.classes_
+        return self
+
+    def predict_proba(self, X):
+        return self.model_.predict_proba(X)
+
+    def predict(self, X):
+        return (self.predict_proba(X)[:, 1] >= self.threshold_).astype(int)
 
 
 def build_models(y_train):
@@ -59,10 +111,13 @@ def build_models(y_train):
     scale_pos_weight = neg / pos
 
     models = {
-        "logistic_regression": Pipeline([
+        # signed-log1p + scaler + class weights, no SMOTE; threshold tuned for F1 on a validation split.
+        "logistic_regression": ThresholdedClassifier(Pipeline([
+            ("drop_graph", FunctionTransformer(drop_graph_columns)),
+            ("log", FunctionTransformer(signed_log1p)),
             ("scaler", StandardScaler()),
             ("clf", LogisticRegression(class_weight="balanced", max_iter=1000, random_state=42)),
-        ]),
+        ])),
         "random_forest": ImbPipeline([
             ("smote", SMOTE(sampling_strategy=0.1, random_state=42)),
             ("clf", RandomForestClassifier(n_estimators=150, n_jobs=-1, random_state=42)),

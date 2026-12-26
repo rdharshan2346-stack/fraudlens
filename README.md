@@ -52,29 +52,67 @@ streamlit run app.py
 
 ## Results
 
-Trained on an 80/20 stratified split of the 20% sample (1,018,019 train / 254,505 test rows), ranked
-by PR-AUC (the right metric here — not accuracy or ROC-AUC — since fraud is only ~0.13% of
-transactions):
+Trained on an 80/20 stratified split of the 20% sample. Split sizes: **1,018,019 train / 254,505
+test rows; the test set holds 329 frauds (0.129%, same rate as train)**. SMOTE lives inside an
+imbalanced-learn pipeline (so it only resamples during `fit`) and class weights only affect fitting;
+the test split is never resampled, reweighted, or used to pick thresholds. Ranked by PR-AUC (the
+right metric at ~0.13% fraud, not accuracy or ROC-AUC):
 
-| model | precision | recall | f1 | pr_auc | train_seconds |
+| model | precision | recall | f1 | pr_auc |
+|---|---|---|---|---|
+| **random_forest** (SMOTE) | 1.000 | 0.994 | 0.997 | **0.9967** |
+| xgboost (`scale_pos_weight`) | 1.000 | 0.994 | 0.997 | 0.9944 |
+| logistic_regression (scaled, class weights, tuned threshold) | 0.766 | 0.906 | 0.830 | 0.8957 |
+
+The random forest is the saved `models/best_model.joblib`. Full numbers:
+[`results/model_comparison.csv`](results/model_comparison.csv).
+
+**Logistic regression baseline.** The first version flagged nearly everything (precision 0.003).
+It now uses a signed-log1p transform + `StandardScaler`, class weights (no SMOTE), and the
+F1-maximising threshold chosen on a stratified validation split of the *training* data. It also
+drops the graph features: those are computed in-sample for training rows but out-of-sample for test
+rows, a shift that made the linear model flag ~19% of test rows (the tree models are unaffected).
+
+### Ablation: without the balance features
+
+`errorBalanceOrig`, `errorBalanceDest` and `accountEmptied` encode PaySim's balance-conservation
+invariant. Retraining without them (no other feature is derived from them), same split
+([`results/ablation.csv`](results/ablation.csv)):
+
+| scenario | model | precision | recall | f1 | pr_auc |
 |---|---|---|---|---|---|
-| **random_forest** | 1.000 | 0.994 | 0.997 | **0.9967** | 115.4 |
-| xgboost | 1.000 | 0.994 | 0.997 | 0.9944 | 16.3 |
-| logistic_regression | 0.003 | 1.000 | 0.006 | 0.6208 | 5.0 |
+| full | random_forest | 1.000 | 0.994 | 0.997 | 0.9967 |
+| full | xgboost | 1.000 | 0.994 | 0.997 | 0.9944 |
+| full | logistic_regression | 0.766 | 0.906 | 0.830 | 0.8957 |
+| no balance features | random_forest | 0.674 | 0.924 | 0.779 | 0.9267 |
+| no balance features | xgboost | 0.496 | 0.967 | 0.656 | 0.9490 |
+| no balance features | logistic_regression | 0.725 | 0.456 | 0.560 | 0.5279 |
+| no balance + graph features | random_forest | 0.706 | 0.897 | 0.790 | 0.9269 |
+| no balance + graph features | xgboost | 0.478 | 0.967 | 0.640 | 0.9485 |
+| no balance + graph features | logistic_regression | 0.725 | 0.456 | 0.560 | 0.5279 |
 
-**Random forest** (with SMOTE oversampling) wins on PR-AUC and is the saved `models/best_model.joblib`.
-Both tree models reach near-perfect precision/recall because of the `errorBalanceOrig` /
-`accountEmptied` engineered features (PaySim conserves account balances except exactly when fraud
-breaks that invariant — see `results/shap_bar.png`). Logistic regression is a weak baseline here:
-`class_weight="balanced"` pushes its decision boundary so far that it flags almost everything as
-fraud (100% recall, 0.3% precision), since a linear model can't capture the balance-error signal as
-cleanly as a tree can.
+Removing the balance features costs random forest ~0.07 PR-AUC and drops precision from 1.00 to
+~0.67 (XGBoost: ~0.05 PR-AUC; LR: ~0.37). Adding graph features back changes PR-AUC by +0.0002
+(random forest), -0.0005 (XGBoost) and 0 (LR, which ignores them): effectively nothing.
 
-Full numbers: [`results/model_comparison.csv`](results/model_comparison.csv). Plots:
-[`results/pr_curve.png`](results/pr_curve.png),
-[`results/confusion_matrix_random_forest.png`](results/confusion_matrix_random_forest.png),
-[`results/shap_summary.png`](results/shap_summary.png),
-[`results/shap_bar.png`](results/shap_bar.png).
+### Serving latency
+
+`POST /predict` (random forest + top-3 SHAP), 1000 sequential HTTP requests to a local uvicorn
+server after 20 warm-up calls: **mean 38.3 ms, p95 39.7 ms** (p50 38.2 ms, max 103 ms). Single
+process, one request at a time; most of the time is the per-request SHAP computation.
+
+### Limitations
+
+- **PaySim is synthetic.** Fraud patterns come from the simulator's rules, not real criminals, so
+  these scores say little about real-world performance.
+- **Balance features can leak the label.** The ~0.997 F1 comes largely from the simulator's
+  balance bookkeeping that fraudulent transactions break. A real system would not see a clean
+  invariant like that, and the ablation shows the honest, harder-signal numbers are far lower
+  (PR-AUC ~0.93-0.95, precision 0.5-0.7).
+- Results come from a single split of a 20% sample (329 test frauds), with no confidence
+  intervals; small differences (e.g. between the two tree models) are not significant.
+- Graph features are fit on the training split only and fall back to "unseen account" defaults at
+  inference time.
 
 ### EDA key findings (`explore.ipynb`)
 
